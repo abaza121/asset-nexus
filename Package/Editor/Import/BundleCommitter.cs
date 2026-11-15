@@ -15,15 +15,17 @@ namespace Example.AssetExplorer
         internal Action<string> AfterImport;
     }
 
-    // Main-thread, uncancelable publication critical section. Not exposed by the UI yet.
+    // Main-thread, uncancelable publication critical section for prepared imports.
     internal static class BundleCommitter
     {
-        internal static string Complete(StagedBundle staged, CatalogAsset asset, AssetVariant variant, ImportRecordStore store, string destination, BundleCommitHooks hooks = null)
+        internal static string Complete(StagedBundle staged, CatalogAsset asset, AssetVariant variant, ImportRecordStore store, string destination, BundleCommitHooks hooks = null, bool standalone = false)
         {
             if (staged == null || asset == null || variant == null || store == null) throw new ArgumentNullException("Import arguments");
             ValidateDestination(destination);
             store.Preflight();
+            BundleMaterialBinder.Preflight(staged);
             if (staged.Files.Count == 0 || staged.Files.Count > ImportPlan.MaxFiles) throw new InvalidDataException("Invalid staged file count.");
+            if (standalone && staged.Files.Count != 1) throw new InvalidDataException("Standalone publication requires exactly one file.");
             foreach (var file in staged.Files)
             {
                 ImportPathPolicy.Validate(file.Source.RelativePath);
@@ -37,8 +39,14 @@ namespace Example.AssetExplorer
             try
             {
                 receipt.EnsureFolder(destination);
-                string folder = receipt.CreateFolder(destination, name + "_" + job);
+                string folder = standalone ? destination : receipt.CreateFolder(destination, name + "_" + job);
                 var paths = staged.Files.ToDictionary(f => f, f => folder + "/" + f.Source.RelativePath);
+                if (standalone)
+                {
+                    string safeName = new string((asset.Name ?? asset.AssetId ?? "").Select(c => char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_').Take(80).ToArray());
+                    if (string.IsNullOrWhiteSpace(safeName)) safeName = "catalog_asset";
+                    paths[staged.Files[0]] = AssetDatabase.GenerateUniqueAssetPath(destination + "/" + safeName + Path.GetExtension(staged.Files[0].Source.RelativePath));
+                }
                 foreach (string path in paths.Values) receipt.EnsureFolder(Path.GetDirectoryName(path).Replace('\\', '/'));
                 var order = staged.Files.Skip(1).Concat(staged.Files.Take(1)).ToArray();
                 foreach (var file in order)
@@ -48,15 +56,19 @@ namespace Example.AssetExplorer
                     receipt.Copy(file, target);
                 }
                 receipt.VerifyNoUnownedMetadata();
-                foreach (var file in order)
+                using (var scope = new BundleModelImportScope(paths.Values))
                 {
-                    string path = paths[file];
-                    ValidateDestination(path);
-                    try { AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate); }
-                    finally { receipt.CaptureMetadata(); }
-                    hooks?.AfterImport?.Invoke(path);
+                    foreach (var file in order)
+                    {
+                        string path = paths[file];
+                        ValidateDestination(path);
+                        try { AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate); }
+                        finally { receipt.CaptureMetadata(); }
+                        hooks?.AfterImport?.Invoke(path);
+                    }
                 }
                 string primary = paths[staged.Files[0]];
+                BundleMaterialBinder.Validate(primary, paths.Values);
                 var recordFiles = staged.Files.Select(f => new ImportFileRecord
                 {
                     RelativePath = f.Source.RelativePath, AssetPath = paths[f], Source = string.IsNullOrWhiteSpace(f.Source.DownloadUrl) ? f.Source.LocalPath : f.Source.DownloadUrl,
