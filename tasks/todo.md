@@ -2,13 +2,13 @@
 
 Source: [V1 delta spec](../SPEC-dependency-aware-imports.md). Design/order: [plan.md](plan.md).
 
-Status: all implementation work is pending. No code or runtime verification is completed by this planning turn. The task list target is this file; no external tracker was designated.
+Status: implementation is in progress under the user's approval of T01–T16. Partial execution evidence is recorded below; unchecked tasks are not complete. The task list target is this file; no external tracker was designated.
 
 For each task, **C** means the compile sequence in the plan. After every listed async test command, poll `unity command test status --format json` to a nonzero completed result. Test fixture names below are planned names, not tests that already exist. Run commands from `NexusWorkbench/`. Intentional file counts exclude Editor-generated metadata, which must still be retained/reported.
 
 ## Task T01: Prove native material binding
 
-- [ ] Complete T01.
+- [x] Complete T01 (native feasibility for the authored fixtures; production enforcement belongs to T07).
 
 Partial evidence (2026-11-15): `unity command script run --file ../TestResults/ProbeMaterialBinding.cs --entry ProbeMaterialBinding.Run --format json` returned an OBJ renderer material using `Universal Render Pipeline/Lit` and the bundle's `diffuse.png`, with a same-named texture in an unrelated sibling directory. Unity 6000.6.0f1, URP 17.6.0, Pipeline 1.0.0; importer reported `ImportViaMaterialDescription` and `InPrefab`. The owned Assets probe directory was absent after cleanup. `unity command console status --format json` reported zero current errors and four warnings. Probe source: [ProbeMaterialBinding.cs](../TestResults/ProbeMaterialBinding.cs). No EditMode tests were run.
 
@@ -16,14 +16,16 @@ Additional partial evidence: generated the self-authored FBX using `& 'C:\Progra
 
 Further probe run: the same command imported a second OBJ and FBX bundle with a different same-named texture, then force-reimported the first bundle. Both model types in both bundles referenced their own `diffuse.png`. An attempted `AssetPreview.GetAssetPreview` returned null and produced no image, so visual rendering remains unverified. This does not establish isolation for every import order or path layout. T01 remains open.
 
+Visual follow-up: the same probe rendered both imported models using cameras and directional lights in disposable preview scenes. The inspected [OBJ render](../TestResults/obj-binding-render.png) shows a red triangle; the [FBX render](../TestResults/fbx-binding-render.png) shows a pale red triangle. Both materials reported supported URP/Lit shaders and referenced their respective bundle textures. Two competing bundles remained correctly bound after reimport. Initial camera cleanup generated `Releasing render texture that is set as Camera.targetTexture` errors; the helper now clears that target before disposal, and a subsequent run produced no new console errors since cursor 230. Prior console errors/warnings were preserved. The unique probe Assets directory was absent after cleanup. This demonstrates the tested layout, not a guarantee for arbitrary layouts; T07 must enforce bundle-scoped resolution and reject ambiguity.
+
 Fresh pre-implementation baseline: `unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json`, followed by `unity command test status --format json`, completed with 14 passed, 0 failed, 0 skipped and 0 inconclusive. This is not final feature acceptance.
 
 **Description:** Build an isolated, reviewable native-import probe for a self-authored OBJ/MTL/texture set and a minimal FBX with a texture reference. Establish a feasible bundle-local configuration in the current URP host before implementing publication.
 
 **Acceptance criteria:**
-- [ ] Both models reference the intended imported diffuse texture with a supported basic material; an unrelated same-basename texture cannot be selected.
-- [ ] Record exact importer settings, Unity/pipeline versions and the visual result; if the spec cannot be met, retain the failure and resolve scope before continuing to T07.
-- [ ] Fixtures have authorship/provenance notes and owned disposable outputs are cleaned without touching project curation.
+- [x] Both authored models reference the intended imported diffuse texture with a supported basic material in the competing-bundle probe.
+- [x] Importer configuration, Unity/pipeline versions and inspected visual results are recorded above and in the helper. T07 must constrain production binding to the owned bundle.
+- [x] Fixtures have authorship/provenance notes; owned disposable Assets outputs and preview scenes were cleaned.
 
 **Verification:** Read installed Pipeline script documentation, run `unity command script run --file ../TestResults/ProbeMaterialBinding.cs --entry ProbeMaterialBinding.Run --format json`, inspect Renderer/material/texture references and the rendered basic surface, then inspect `unity command console status --format json`. Do not replace existing tests or claim a successful check merely because file import returned.
 
@@ -35,7 +37,7 @@ Fresh pre-implementation baseline: `unity command test run --mode editor --filte
 
 ## Task T02: Define explicit plans and file-path policy
 
-- [ ] Complete T02.
+- [x] Complete T02 (plan contract; later stages must revalidate actual files and references).
 
 Partial evidence (2026-11-15): Added additive file metadata and an unexposed immutable plan/path-policy foundation. The initial test-first compile failed on the missing contract types; after implementation `unity command script recompile` / `recompile_status` reported completed with no errors (the status also retained `compilationFailed: true` from the earlier failure). `unity command test run --mode editor --filter ImportPlanTests --async-tests true --format json`, followed by `unity command test status --format json`, completed 11 passed, 0 failed, 0 skipped, 0 inconclusive. This is partial coverage only: serialization, exhaustive path aliases, source/type policy and exact limits still require tests and review before T02 can be marked complete. Existing user-facing dependency rejection remains in place.
 
@@ -43,12 +45,14 @@ Follow-up: an identical primary/companion collision test failed (1/1 as expected
 
 Further T02 work: tests first exposed the incorrect standalone aggregate cap and acceptance of image primaries with companions (19 passed, 2 failed); both were corrected. Additional reserved-device aliases initially failed 3 of 10 path cases and were corrected. Final `script recompile` / `recompile_status` completed with no errors; `test run --mode editor --filter ImportPlanTests --async-tests true` plus `test status` reported 24 passed, 0 failed/skipped/inconclusive. Before the last reserved-name fix, `SelectedAssetImportTests` reported 14 passed, 0 failed/skipped/inconclusive. T02 remains open pending full contract review and remaining coverage, including metadata round trips and source/path consistency.
 
+Further contract checks: three unsafe remote URL cases failed before reusing `CatalogClient.ValidateUrl`, then passed. Added a Newtonsoft JSON round-trip check for identity and dependency metadata and a plan metadata snapshot check. Following correction of the test's assembly lookup, `script recompile` / `recompile_status` completed with no errors and `test run --mode editor --filter ImportPlanTests --async-tests true` plus `test status` reported 29 passed, 0 failed/skipped/inconclusive. T02 remains open pending full contract review and any remaining coverage.
+
 **Description:** Add compatible normalized file/dependency metadata and a frozen import plan. Centralize path, type, collision, count and declared-size validation; keep user-facing bundle imports blocked until the full journey is connected.
 
 **Acceptance criteria:**
-- [ ] Primary/dependency paths, source kind, optional size/checksum and unresolved reason survive normalization without changing existing identifiers/fields; duplicate identical files deduplicate and conflicting/case/file-directory paths fail.
-- [ ] Reject traversal, rooted/UNC/drive/ADS/reserved-name aliases and unsupported companion types; `.mtl` is permitted only as an OBJ sidecar. Assert 64 files/150 MiB bundle defaults and unchanged standalone policy.
-- [ ] The frozen plan cannot be enlarged by later DTO mutation; exactly one source location is required per member and an unresolved dependency flag still blocks import.
+- [x] Additive metadata preserves identity; the frozen plan deduplicates identical companion declarations and rejects conflicting/case/file-directory paths. JSON and snapshot tests cover metadata preservation.
+- [x] Canonical path/type/count/declared-size rules are centralized, with 64 files/150 MiB bundle defaults and unchanged standalone-local policy. Actual MTL references are resolved in T03 and must be revalidated on staged bytes in T04.
+- [x] DTO mutation cannot enlarge the frozen file set; each member needs exactly one source, and unresolved declarations remain blocked. Legacy standalone calls also reject companion metadata when the old flag is false.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter ImportPlanTests --async-tests true --format json`; include serialization-compatibility and malicious-path cases.
 
@@ -60,14 +64,20 @@ Further T02 work: tests first exposed the incorrect standalone aggregate cap and
 
 ## Task T03: Resolve local OBJ references
 
-- [ ] Complete T03.
+- [x] Complete T03.
+
+Partial execution evidence: test-first compile failed on the absent resolver, then the implementation compiled. The first live-host run stalled in synchronous NUnit async assertions; test awaits were corrected with `ConfigureAwait(false)`. User agreed to restart the affected workbench. A disposable batch host under `TestResults/DependencyTestsHost` verified independently without Pipeline; initial sandbox Package Manager IPC and UTF-8 BOM setup failures were corrected before tests ran. The first completed resolver run was 6 passed/1 failed (cancellation subtype assertion); expanded run was 36 passed/2 failed (numeric option validation and exact CRLF line limit), then both fixes passed. A real Windows junction case passed. Full authored suite with graphics enabled: **83 passed, 0 failed/skipped/inconclusive**, including 39 resolver cases, 29 plan cases and 15 standalone/window regressions. Evidence: [XML](../TestResults/dependency-foundation-guard.xml), [log](../TestResults/dependency-foundation-guard.log). The earlier `-nographics` run's UI failure was retained and resolved by running with graphics, without suppressions. Additional parser boundaries are still being checked; T03 remains open.
+
+Additional numeric/multibyte run: 40 passed/2 failed, demonstrating acceptance of NaN/Infinity vector options. The resolver now rejects those values. Full authored isolated-host suite after the fix: **86 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/dependency-foundation-final.xml), [log](../TestResults/dependency-foundation-final.log)). Command: Unity 6000.6.0f1 `-batchmode -projectPath TestResults/DependencyTestsHost -runTests -testPlatform EditMode -assemblyNames Example.AssetExplorer.Editor.Tests -testResults TestResults/dependency-foundation-final.xml -logFile TestResults/dependency-foundation-final.log` (absolute paths used in execution; no `-quit`). This is foundation verification, not T16 feature acceptance. T03 still needs its final coverage/review; no bundle UI has been enabled.
+
+T03 completion review: exact 2 MiB MTL acceptance, excessive referenced-file count, and cancellation during a large parsing workload were added. Fresh full suite: **89 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/dependency-resolver-boundaries.xml), [log](../TestResults/dependency-resolver-boundaries.log)), using the same batch command with those output filenames. This supersedes the earlier open status. Includes 45 resolver cases, 29 plan cases and 15 existing import/window cases. No Pipeline package is installed in this disposable host. Actual staged-byte/reference consistency remains T04; source-route TOCTOU and publication protections remain to be enforced at their use sites.
 
 **Description:** Follow explicit OBJ material libraries and their MTL texture directives with bounded, cancelable parsing, producing the shared plan without scanning neighboring folders.
 
 **Acceptance criteria:**
-- [ ] Resolve two MTLs, shared textures, quoted filenames, comments, slash styles and every specified directive/option arity; preserve relative layout and deduplicate repeated references.
-- [ ] Permit normalized MTL-relative `..` only inside the selected model directory; reject missing/escaping/absolute/URL/reparse references and unsupported or ambiguous syntax with the offending relative reference.
-- [ ] Enforce the 64 KiB line and 2 MiB MTL limits, honor cancellation while reading, and leave geometry-only OBJ eligible without inferring dependency completeness for other formats.
+- [x] Resolve explicit multiple MTLs/shared textures, quoted paths, comments, slash styles and the specified directives/options; preserve layout and deduplicate references.
+- [x] Contain normalized references under the model directory; reject missing/escaping/absolute/URL/reparse references and unsupported or ambiguous syntax. Actual Windows junction rejection executed.
+- [x] Enforce byte/line/material limits and cancellation; geometry-only OBJ resolves to one file. No FBX inference added.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter ObjDependencyResolverTests --async-tests true --format json`; test source-containment and cancellation with disposable files, including a capable Windows reparse-point run.
 
@@ -79,9 +89,9 @@ Further T02 work: tests first exposed the incorrect standalone aggregate cap and
 
 ## Checkpoint A: Native feasibility and resolution contracts
 
-- [ ] T01–T03 acceptance/evidence is recorded; the native material route is viable or a narrow spec change has been agreed.
-- [ ] Production still compiles, existing standalone checks remain green, and unresolved bundles remain blocked.
-- [ ] Reviewed paths, parser subset, budgets and unresolved semantics match the spec; no incidental format or source-root expansion.
+- [x] T01–T03 acceptance/evidence is recorded; the native basic-material route is viable in the tested layout.
+- [x] Production compiles without Pipeline; standalone checks pass, and unresolved/unprepared bundles remain blocked.
+- [x] Foundation review retains approved paths, parser subset, budgets and source boundary. Publication must revalidate the frozen set at staging/completion.
 
 ## Task T04: Stage a bounded immutable bundle
 

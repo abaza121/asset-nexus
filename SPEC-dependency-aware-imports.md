@@ -1,6 +1,6 @@
 # Spec delta: dependency-aware Unity imports — V1
 
-Status: proposed for review; no dependency-import implementation is claimed.
+Status: approved by the user for implementation on 2026-11-15. Implementation and verification are in progress; see tasks/todo.md for evidence and remaining work.
 
 Date: 2026-11-15.
 

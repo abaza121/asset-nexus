@@ -44,7 +44,7 @@ namespace Example.AssetExplorer
         public static string GetImportBlockReason(AssetVariant variant)
         {
             if (variant == null) return "Choose a download variant.";
-            if (variant.HasDependencies)
+            if (variant.HasDependencies || !string.IsNullOrEmpty(variant.DependencyError) || (variant.Dependencies != null && variant.Dependencies.Count > 0))
                 return "This variant requires companion files; dependency-aware imports are a later milestone.";
             var extension = GetVariantExtension(variant);
             if (extension == null) return "This variant has no valid download location.";
@@ -70,7 +70,7 @@ namespace Example.AssetExplorer
             if (reason != null)
             {
                 var blockedExtension = variant == null ? null : GetVariantExtension(variant);
-                if (variant != null && (variant.HasDependencies ||
+                if (variant != null && (variant.HasDependencies || !string.IsNullOrEmpty(variant.DependencyError) || (variant.Dependencies != null && variant.Dependencies.Count > 0) ||
                     (blockedExtension != null && !Allowed.Contains(blockedExtension))))
                     throw new NotSupportedException(reason);
                 throw new InvalidOperationException(reason);

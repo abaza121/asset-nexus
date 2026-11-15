@@ -111,5 +111,52 @@ namespace Example.AssetExplorer.Tests
             variant.Dependencies.Add(new ImportFile { RelativePath = companion, LocalPath = "C:/" + companion });
             Assert.Throws<ArgumentException>(() => ImportPlan.Create(variant));
         }
+
+        [TestCase("http://example.com/file.png")]
+        [TestCase("https://user:pass@example.com/file.png")]
+        [TestCase("file:///C:/file.png")]
+        public void RemoteFilesMustUseExistingUrlPolicy(string url)
+        {
+            var variant = new AssetVariant { LocalPath = "C:/model.obj", PrimaryPath = "model.obj", HasDependencies = true };
+            variant.Dependencies.Add(new ImportFile { RelativePath = "file.png", DownloadUrl = url });
+            Assert.Throws<InvalidOperationException>(() => ImportPlan.Create(variant));
+        }
+
+        [Test]
+        public void FileMetadataIsFrozenInThePlan()
+        {
+            var variant = new AssetVariant { DownloadUrl = "https://example.com/model.obj", PrimaryPath = "model.obj", SizeBytes = 23, Md5 = "primary", HasDependencies = true };
+            var companion = new ImportFile { RelativePath = "file.png", DownloadUrl = "https://example.com/file.png", SizeBytes = 42, Md5 = "companion" };
+            variant.Dependencies.Add(companion);
+            var plan = ImportPlan.Create(variant);
+            companion.DownloadUrl = "https://example.com/other.png";
+            companion.SizeBytes = 99;
+            companion.Md5 = "changed";
+            Assert.That(plan.Files[0].SizeBytes, Is.EqualTo(23));
+            Assert.That(plan.Files[0].Md5, Is.EqualTo("primary"));
+            Assert.That(plan.Files[1].DownloadUrl, Is.EqualTo("https://example.com/file.png"));
+            Assert.That(plan.Files[1].SizeBytes, Is.EqualTo(42));
+            Assert.That(plan.Files[1].Md5, Is.EqualTo("companion"));
+        }
+
+        [Test]
+        public void DependencyMetadataRoundTripsWithoutChangingAssetIdentity()
+        {
+            var asset = new CatalogAsset { ProviderId = "provider", AssetId = "item" };
+            var variant = new AssetVariant { Id = "original", PrimaryPath = "model.obj", DownloadUrl = "https://example.com/model.obj", SizeBytes = 11, Md5 = "0123456789abcdef0123456789abcdef", HasDependencies = true };
+            variant.Dependencies.Add(new ImportFile { RelativePath = "texture.png", DownloadUrl = "https://example.com/texture.png", SizeBytes = 42, Md5 = "abcdef0123456789abcdef0123456789" });
+            asset.Variants.Add(variant);
+            var jsonConvert = Type.GetType("Newtonsoft.Json.JsonConvert, Newtonsoft.Json", true);
+            var serialize = jsonConvert.GetMethod("SerializeObject", new[] { typeof(object) });
+            var deserialize = jsonConvert.GetMethod("DeserializeObject", new[] { typeof(string), typeof(Type) });
+            var json = (string)serialize.Invoke(null, new object[] { asset });
+            var copy = (CatalogAsset)deserialize.Invoke(null, new object[] { json, typeof(CatalogAsset) });
+            Assert.That(copy.GlobalId, Is.EqualTo("provider:item"));
+            Assert.That(copy.Variants[0].Id, Is.EqualTo("original"));
+            Assert.That(copy.Variants[0].PrimaryPath, Is.EqualTo("model.obj"));
+            Assert.That(copy.Variants[0].SizeBytes, Is.EqualTo(11));
+            Assert.That(copy.Variants[0].Dependencies[0].SizeBytes, Is.EqualTo(42));
+            Assert.That(copy.Variants[0].Dependencies[0].Md5, Is.EqualTo("abcdef0123456789abcdef0123456789"));
+        }
     }
 }

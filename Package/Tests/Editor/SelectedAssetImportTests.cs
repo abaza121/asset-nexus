@@ -90,6 +90,15 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
+        public void DeclaredCompanionsRemainBlockedEvenWithoutLegacyFlag()
+        {
+            var variant = new AssetVariant { LocalPath = sourcePath };
+            variant.Dependencies.Add(new ImportFile { RelativePath = "texture.png", LocalPath = "C:/texture.png" });
+            Select(Asset(variant));
+            Assert.That(details.Q<Button>("importSelectedAsset").enabledSelf, Is.False);
+        }
+
+        [Test]
         public void ChoosingBlockedVariantDisablesImportImmediately()
         {
             Select(Asset(

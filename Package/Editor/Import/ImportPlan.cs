@@ -51,6 +51,7 @@ namespace Example.AssetExplorer
                 if (file == null) throw new ArgumentException("Missing file declaration.");
                 ImportPathPolicy.Validate(file.RelativePath);
                 if (string.IsNullOrWhiteSpace(file.LocalPath) == string.IsNullOrWhiteSpace(file.DownloadUrl)) throw new ArgumentException("Each file requires exactly one source.");
+                if (!string.IsNullOrWhiteSpace(file.DownloadUrl)) CatalogClient.ValidateUrl(file.DownloadUrl);
                 if (file.SizeBytes < 0) throw new ArgumentException("Negative file size.");
                 bool duplicate = false;
                 foreach (var existing in output)

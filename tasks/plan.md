@@ -2,7 +2,7 @@
 
 Source spec: [SPEC-dependency-aware-imports.md](../SPEC-dependency-aware-imports.md).
 
-Date: 2026-11-15. Status: planning requested by the user; implementation not started. The source spec remains proposed, and this plan is ready for review. Task state lives only in [todo.md](todo.md); the ordered index below is not a second checklist.
+Date: 2026-11-15. Status: approved by the user for execution through T01–T16; implementation is in progress. Task state lives only in [todo.md](todo.md); the ordered index below is not a second checklist.
 
 ## Overview
 
