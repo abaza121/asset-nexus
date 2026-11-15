@@ -14,13 +14,17 @@ Later implementation progress is recorded in the [selected-asset import session]
 | D6 | Validate optional CLI after D1/D2; imports depend on D4 | Reproduce/fix installed attribute mismatch, compile imported sample, discover intended command names, JSON contract tests, explicit-authorized import parity; base package still works without Pipeline | FR-09, NFR-01/02 |
 | D7 | Decide release scope after earlier gates | Clean minimum-version install, supported OS/version matrix, package code license/notice decisions, documentation and metadata review, source attribution check, known limitations/recovery guidance | All retained MVP requirements |
 
+## Dependency import delivery (2026-11-15)
+
+The approved T01–T16 follow-up is tracked in [tasks/todo.md](../tasks/todo.md), with fresh [execution evidence](log-2026-11-15-dependency-imports.md) and the [current import contract](../Package/Documentation~/DependencyImports.md). It implements local OBJ discovery and declared hosted/Poly Haven bundles, native material checks, per-file provenance and handled rollback. Final import acceptance passed **175/175** in the URP workbench and **175/175** in a disposable host without Pipeline, zero failures/skips/inconclusive ([final results](../TestResults/dependency-import-results.json)). Historical baseline statements remain dated observations. This does not complete all D2 provider/schema work, D3 curation recovery, D5 performance/accessibility measurements, D6 CLI discovery or D7 release/minimum-version gates. No server/admin implementation is included.
+
 ## Immediate next task
 
 D1 now has execution evidence on the current host: the local package compiled without the optional CLI sample, the window opened, and local fixture search/selection/import ran in Unity 6000.6.0f1. The import slice also adds the first deterministic test assembly. Next, extend D2 with controlled provider contract fixtures and diagnostic/identity coverage; import tests do not satisfy those broader provider gates. Preserve concurrent manifest/metadata changes and keep bootstrap side effects separate.
 
 ## Scope control
 
-Resolve reliability before adding new providers, grids, dependency import, a database, or team sync. The next external provider should be chosen from user need and official API/use-rights evidence. Card-grid work requires a measured selection benefit. Add a persistent local index if the responsiveness experiment fails rather than assuming the existing result cap bounds scan cost.
+Resolve reliability before adding new providers, grids, broader material conversion, a database, or team sync. The next external provider should be chosen from user need and official API/use-rights evidence. Card-grid work requires a measured selection benefit. Add a persistent local index if the responsiveness experiment fails rather than assuming the existing result cap bounds scan cost.
 
 The public name, distribution channel, code license, first supported OSes, Unity matrix, and priority of additional providers need product confirmation before D7/public release. These decisions do not block the current documentation or baseline compilation work. The code's `com.example` identity should be revisited as part of a deliberate release migration.
 

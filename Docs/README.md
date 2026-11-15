@@ -56,7 +56,7 @@ The user authorized implementation of importing a selected asset. The [import se
 
 ## Dependency-aware import follow-up
 
-The user confirmed declared provider dependencies **and** local OBJ/MTL/texture discovery for V1. The [dependency import delta](../SPEC-dependency-aware-imports.md), [implementation plan](../tasks/plan.md) and [task list](../tasks/todo.md) are ready for review; the [session record](log-2026-11-15-dependency-aware-imports.md) distinguishes the confirmed scope, proposed safety/material contracts and unexecuted validation. No dependency-import code is implemented by these planning artifacts.
+The user confirmed declared provider dependencies **and** local OBJ/MTL/texture discovery for V1. The [dependency import delta](../SPEC-dependency-aware-imports.md), [implementation plan](../tasks/plan.md) and [task list](../tasks/todo.md) were approved for execution. The [planning record](log-2026-11-15-dependency-aware-imports.md) preserves design intent; the [implementation record](log-2026-11-15-dependency-imports.md) and [current contract](../Package/Documentation~/DependencyImports.md) record implemented behavior and fresh execution evidence. The historical baseline above is not the current test status.
 
 ## Rust provider follow-up
 

@@ -2,7 +2,7 @@
 
 Source: [V1 delta spec](../SPEC-dependency-aware-imports.md). Design/order: [plan.md](plan.md).
 
-Status: implementation is in progress under the user's approval of T01–T16. Partial execution evidence is recorded below; unchecked tasks are not complete. The task list target is this file; no external tracker was designated.
+Status: T01–T16 are complete under the user's approval, with final execution and cleanup evidence recorded below. Earlier partial notes are chronological and superseded by completion records. The task list target is this file; no external tracker was designated.
 
 For each task, **C** means the compile sequence in the plan. After every listed async test command, poll `unity command test status --format json` to a nonzero completed result. Test fixture names below are planned names, not tests that already exist. Run commands from `NexusWorkbench/`. Intentional file counts exclude Editor-generated metadata, which must still be retained/reported.
 
@@ -170,14 +170,16 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T07: Bind native materials within each bundle
 
-- [ ] Complete T07.
+- [x] Complete T07.
+
+T07 evidence: four tests initially failed: the native default was `RecursiveUp`, and ambiguous/unresolved bindings were accepted. Exact-path, process-lifetime-scoped descriptors outside Assets now configure native import to `Local`, `InPrefab`, `ImportViaMaterialDescription` before import, including in separate import workers. The descriptors are removed after import; actual renderer material/texture paths and shader support are verified before provenance. Ambiguous texture basenames and unresolved diffuse binding fail and roll back. Focused cases: 4 passed; full isolated-host suite: **131 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/material-scope-regressions.xml)). Actual URP workbench binding/visual run: **4 passed** ([XML](../TestResults/material-binding-urp.xml), [log](../TestResults/material-binding-urp.log)). Inspected [OBJ surface](../TestResults/bundle-obj-verified.png) is red and [FBX surface](../TestResults/bundle-fbx-verified.png) pale red; pixel checks also reject black/green/error-magenta output. Fixtures use the self-authored FBX and generated PNG; all disposable imported outputs/preview scenes were removed. This is basic diffuse support, not PBR parity.
 
 **Description:** Implement the native importer configuration established by T01, apply it within bundle completion, and validate actual basic material/texture references before reporting success.
 
 **Acceptance criteria:**
-- [ ] OBJ and explicit FBX fixtures bind the correct imported diffuse texture; same-basename files in another bundle or project folder cannot be selected accidentally.
-- [ ] Companions import before the model; native settings/remaps/material operations stay on the main thread and generated assets enter the ownership receipt.
-- [ ] Ambiguous/unresolved binding fails through T06 rollback. The URP basic fixture renders without silently adding a PBR conversion package or accepting unsupported shaders.
+- [x] Actual OBJ/FBX diffuse texture paths match the owned bundle with a competing same-name texture present.
+- [x] Companions are imported first; native settings are applied in the Unity model import callback before import, with exact-path worker-readable scope. Native outputs/metadata are receipted; unexpected generated output fails.
+- [x] Ambiguous/unresolved bindings roll back; actual URP surfaces were rendered, tested and inspected. No material-conversion package was added.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter BundleMaterialBindingTests --async-tests true --format json`; inspect actual texture object paths and the basic rendered surface in the host.
 
@@ -189,14 +191,18 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T08: Deliver the local selected-asset journey
 
-- [ ] Complete T08.
+- [x] Complete T08.
+
+T08 evidence: test-first backend compile failed on missing prepared APIs; three service workflow tests then passed (frozen identity/set, repeated bound imports, standalone path compatibility, changed-reference rejection). The window review regression reproduced immediate enable without review. The integrated run was 132 passed/3 failed: two legacy tests assumed immediate local readiness and one exposed missing local declaration validation. Preparation now checks local existence/links/containment on a worker; readiness tests retain their assertions after waiting for the resolved state. Full authored isolated-host run: **135 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/local-window-ready-regressions.xml), [log](../TestResults/local-window-ready-regressions.log)).
+
+Actual workbench window journey: `unity command script run --file ../TestResults/LocalBundleWindowSmoke.cs --entry LocalBundleWindowSmoke.Run --format json` returned passed=true, importedFiles=6, provenanceRecords=2, textureBindings=true, keyboardSubmit=true, darkTheme=true. It searched/selected a local fixture, reviewed three resolved paths/sizes, submitted two imports with keyboard events, verified distinct outputs, selection, diffuse texture paths and every provenance hash using a private store/destination, and cleaned its fixtures/outputs while restoring prior selection. Computer-use inspection confirmed the visible dark-theme file list and feedback. `LocalBundleWindowSmoke.Close` closed the check window afterward. Console status reported zero current errors and six native no-normal warnings. Main-thread auto-tick was temporarily enabled at 16 ms, nonpersistent; final Editor state cleanup remains T16. Curation, settings and real provenance were not used as failure fixtures.
 
 **Description:** Connect prepare/review/stage/complete through the shared service and existing window so a selected local OBJ can be deliberately imported with its complete companion set.
 
 **Acceptance criteria:**
-- [ ] Selection asynchronously displays the resolved paths/count/known-or-unknown sizes before enabling import; one click authorizes the frozen set and reports staging progress, primary output and imported count.
-- [ ] Successful local import includes the expected material binding and one compatible per-file provenance record; repeat import uses another folder and keeps standalone path/signature behavior.
-- [ ] Selection/window cancellation prevents late completion; legacy/unprepared calls cannot silently expand a batch. Unresolved flags stay blocked and the existing rejection/lifetime tests retain their protection.
+- [x] Asynchronous preparation displays the frozen file set/count/sizes; import uses that set and reports file/byte progress and final count/path.
+- [x] Shared service and real window journey verify bindings, per-file provenance, repeated folders and standalone naming/signature compatibility.
+- [x] Linked cancellation/version guards prevent stale preparation/lookup updates and check cancellation before completion. Legacy calls still reject companion metadata; delayed remote and broader lifecycle cases remain T11/T12.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter LocalBundleWorkflowTests --async-tests true --format json` and `unity command test run --mode editor --filter SelectedAssetImportTests --async-tests true --format json` (poll each before starting the next). Manually search/select/import the local fixture twice and inspect the imported model and records.
 
@@ -208,14 +214,16 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T09: Normalize Poly Haven companion declarations
 
-- [ ] Complete T09.
+- [x] Complete T09.
+
+T09 evidence: test-first compile failed on the absent parse seam. The adapter now preserves primary/include relative paths, URLs, sizes and optional MD5; object includes normalize through the shared metadata/path policy. Malformed/null/legacy includes, invalid primary URLs, checksum/size declarations, unsafe URLs/paths and unsupported companions remain unresolved per variant without exposing include members as standalone variants. Valid siblings remain usable and IDs are unchanged. `script recompile` / `recompile_status` completed without errors; `test run --mode editor --filter PolyHavenDependencyTests --async-tests true --format json` plus completed `test status` reported **11 passed**, zero failures/skips/inconclusive. No live Poly Haven compatibility was claimed. Full provider checkpoint: **157 passed** in the actual URP workbench ([JSON](../TestResults/provider-regressions.json)).
 
 **Description:** Retain primary and include-file paths/URLs/sizes/MD5 values using the documented object contract, feeding the already tested shared plan.
 
 **Acceptance criteria:**
-- [ ] A controlled include fixture preserves all members and primary checksum/size without changing provider/asset/variant identity or doing Unity work in the adapter.
-- [ ] Malformed/unrecognized include shapes or entries preserve an unresolved reason for that variant; valid sibling variants remain inspectable.
-- [ ] Unsupported primary or companion formats remain blocked; omitted checksum/size stays unknown. No dependency metadata is inferred from live uptime.
+- [x] A controlled include fixture preserves all members and primary checksum/size without changing provider/asset/variant identity or doing Unity work in the adapter.
+- [x] Malformed/unrecognized include shapes or entries preserve an unresolved reason for that variant; valid sibling variants remain inspectable.
+- [x] Unsupported primary or companion formats remain blocked; omitted checksum/size stays unknown. No dependency metadata is inferred from live uptime.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter PolyHavenDependencyTests --async-tests true --format json`; use a small pure parse seam/controlled fixture so deterministic tests never require the public endpoint.
 
@@ -227,20 +235,24 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Checkpoint C: First full user journey
 
-- [ ] T07–T09 evidence includes local search → review → import → material binding → provenance, plus deterministic Poly Haven normalization.
-- [ ] Two local imports have distinct owned folders and correct texture references; no private fixture paths or user curation are published.
-- [ ] Native material and standalone compatibility issues are resolved before extending the hosted journey.
+- [x] T07–T09 evidence includes local search → review → import → material binding → provenance, plus deterministic Poly Haven normalization.
+- [x] Two local imports have distinct owned folders and correct texture references; no private fixture paths or user curation are published.
+- [x] Native material and standalone compatibility issues are resolved before extending the hosted journey.
 
 ## Task T10: Consume structured hosted dependencies
 
-- [ ] Complete T10.
+- [x] Complete T10.
+
+T10 evidence: six initial hosted tests failed on discarded path/dependency metadata, then passed after normalization. The adapter resolves each URL against the manifest and preserves the explicit output layout, sizes and MD5 through the shared plan. Legacy strings/null/malformed/partial sets and collisions retain an unresolved error; older dependency-free entries still work. Focused `HostedDependencyTests`: **11 passed**, zero failures/skips/inconclusive, including actual loopback adapter/service import, remote-disabled policy, redirect rejection and missing-member recovery. Full authored URP suite: **157 passed**, zero failures/skips/inconclusive ([JSON](../TestResults/provider-regressions.json)), via the plan's assembly filter and completed status polling.
+
+Real hosted window: `LocalBundleWindowSmoke.HostedRun` passed with hosted=true, importedFiles=6, provenanceRecords=2, textureBindings=true, keyboardSubmit=true, darkTheme=true. It verified remote-disabled feedback, unknown sizes and metadata-only requests before authorization; then two keyboard imports used exactly six member requests and distinct bound outputs with matching hashes. The helper used a controlled loopback fixture/private store/destination, restored the remote setting in memory without persistence, restored selection and removed owned outputs/fixtures. Computer-use inspection confirmed the hosted list/count/unknown-size feedback. The check window was closed afterward. Full theme/lifetime/failure combinations remain T11/T16.
 
 **Description:** Parse the additive primary `path` and structured `dependencies` contract, resolve URLs against the manifest, and reuse the shared import plan/staging/completion route.
 
 **Acceptance criteria:**
-- [ ] Hosted OBJ/MTL/texture data normalizes correct URLs/layout and optional checksums; old dependency-free catalog entries remain compatible.
-- [ ] Legacy strings, null/malformed declarations, duplicate collisions and partially valid dependency sets stay unresolved and blocked rather than becoming standalone.
-- [ ] A loopback-hosted fixture imports with verified binding and provenance; remote-disabled, redirect and missing-member cases fail without partial assets.
+- [x] Hosted OBJ/MTL/texture data normalizes correct URLs/layout and optional checksums; old dependency-free catalog entries remain compatible.
+- [x] Legacy strings, null/malformed declarations, duplicate collisions and partially valid dependency sets stay unresolved and blocked rather than becoming standalone.
+- [x] A loopback-hosted fixture imports with verified binding and provenance; remote-disabled, redirect and missing-member cases fail without partial assets.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter HostedDependencyTests --async-tests true --format json`; exercise the real adapter through the controlled HTTP fixture and shared import service.
 
@@ -252,14 +264,16 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T11: Verify feedback and remote lifetimes
 
-- [ ] Complete T11.
+- [x] Complete T11.
+
+T11 verified: `BundleWindowLifecycleTests` completed **8 passed**, zero failures/skips/inconclusive ([JSON](../TestResults/bundle-window-lifetimes.json)). Includes delayed download cancel/reselection/close, late lookup and local parsing lifetimes, and actual local/hosted missing-companion failure followed by explicit keyboard retry. Local and hosted smoke helpers each imported twice with correct texture paths/hashes/focus in **Dark and Light**. Computer-use inspection covered normal 1000×700 and narrow 650×500-requested layouts in both themes (Unity constrained the effective narrow height). File-set feedback wraps and import/cancel/refresh controls remain visible; long synthetic destination/status text can clip in a single-line label, while the detailed result wraps. The original Dark skin/font and maximized main window were restored. Theme checks are usability observations, not a WCAG contrast or display-scaling certification.
 
 **Description:** Complete the window behavior for both provider routes and stress operation lifetimes using delayed deterministic responses.
 
 **Acceptance criteria:**
-- [ ] Selection/variant refresh shows the exact frozen file set, unknown sizes and progress; remote model/material downloads begin only after the explicit import action.
-- [ ] Delayed lookup/download/local parsing followed by rapid reselection, close, refresh or cancellation cannot update stale controls, enlarge a job or complete an unauthorized import.
-- [ ] Keyboard activation/focus, blocked reasons, final primary selection and residual-cleanup errors remain usable in normal/narrow layouts and both themes.
+- [x] Selection/variant refresh shows the exact frozen file set, unknown sizes and progress; remote model/material downloads begin only after the explicit import action.
+- [x] Delayed lookup/download/local parsing followed by rapid reselection, close, refresh or cancellation cannot update stale controls, enlarge a job or complete an unauthorized import.
+- [x] Keyboard activation/focus, blocked reasons, final primary selection and residual-cleanup errors remain usable in normal/narrow layouts and both themes.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter BundleWindowLifecycleTests --async-tests true --format json`; perform both theme/keyboard/selection journeys with the real window and record each outcome.
 
@@ -271,14 +285,16 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T12: Close cross-source security and recovery cases
 
-- [ ] Complete T12.
+- [x] Complete T12.
+
+T12 verified: additional `DependencyImportSafetyTests` reproduced duplicate provider JSON-key replacement and original-error masking (3 of 7 failed), then passed after strict JSON loading and aggregate failure preservation. A further corrupt-provenance duplicate-key regression failed, then passed after the store adopted strict loading. Final focused cases: **8 passed** ([JSON](../TestResults/safety-final.json)). A temporary MD5-guard mutation was caught by **2 failed / 2 tests** ([mutation evidence](../TestResults/safety-mutation-detected.json)); the stager was restored byte-for-byte (SHA-256 `8dfa3e0a2aa0c611511158fe40e27e9fa63d99dbffa62558362ca136f1304c16`) and rerun green. Earlier staging/resolver/commit/store suites supply actual 150 MiB, 64-file, 2 MiB MTL, 64 KiB UTF-8/CRLF, HTTP length, checksum, Windows junction, late mutation, copy/import/store/lock and unknown-output cases. No boundary was reduced or test skipped. Final aggregate suite evidence is T16.
 
 **Description:** Exercise combinations of the already implemented contracts across local and hosted inputs. This supplements the failure tests written with each earlier slice; it does not defer their first coverage until the end.
 
 **Acceptance criteria:**
-- [ ] Boundary cases cover exact count/aggregate/per-file/MTL/line limits, false/absent lengths, supplied checksum mismatch and path/link/case aliases with the same policy for both sources.
-- [ ] Corrupt prior records, late source mutation, copy/import/store failures and cleanup failures preserve unrelated files/records and never report a successful partial job.
-- [ ] A temporary review mutation of an import safety condition is caught by a focused test, then fully restored; standalone and base-assembly isolation checks remain green.
+- [x] Boundary cases cover exact count/aggregate/per-file/MTL/line limits, false/absent lengths, supplied checksum mismatch and path/link/case aliases with the same policy for both sources.
+- [x] Corrupt prior records, late source mutation, copy/import/store failures and cleanup failures preserve unrelated files/records and never report a successful partial job.
+- [x] A temporary review mutation of an import safety condition is caught by a focused test, then fully restored; standalone and base-assembly isolation checks remain green.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter DependencyImportSafetyTests --async-tests true --format json`; use real boundaries where possible. Rerun affected tests after any fix/restoration and record environment gaps explicitly.
 
@@ -290,20 +306,22 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Checkpoint D: Both sources and failure behavior
 
-- [ ] T10–T12 prove hosted/provider normalization and the local/hosted user journeys with material and provenance evidence.
-- [ ] Aggregate limits, ownership-aware rollback, authorization and stale-callback cases pass; no new scripts/formats/services/whole-project texture searches were enabled.
-- [ ] All unresolved failures and missing platform/theme checks are identified before documentation can describe the feature as implemented.
+- [x] T10–T12 prove hosted/provider normalization and the local/hosted user journeys with material and provenance evidence.
+- [x] Aggregate limits, ownership-aware rollback, authorization and stale-callback cases pass; no new scripts/formats/services/whole-project texture searches were enabled.
+- [x] All unresolved failures and missing platform/theme checks are identified before documentation can describe the feature as implemented.
 
 ## Task T13: Add a hosted dependency example
 
-- [ ] Complete T13.
+- [x] Complete T13.
+
+T13 verified: the new self-authored CC0 [dependency sample](../Package/Samples~/HostedCatalog/Dependencies/README.md) preserves the old standalone catalog. It declares an OBJ, nested MTL and generated PNG with relative URLs, paths, sizes and MD5. `HostedDependencyTests`: **12 passed**, zero failures/skips/inconclusive ([JSON](../TestResults/hosted-sample-tests.json)); its distributed-sample case imports final on-disk content twice and asserts each native texture path. `SampleBundleWindowSmoke.HostedRun` also returned importedFiles=6, provenanceRecords=2, textureBindings=true and keyboardSubmit=true; the visible real window showed all three sample members / 497 known bytes and was inspected in Dark. Its outputs/fixtures were removed and check window closed.
 
 **Description:** Supply a self-contained, self-authored example catalog with an OBJ material and texture, leaving the original standalone sample intact.
 
 **Acceptance criteria:**
-- [ ] Relative catalog URLs and bundle paths match the structured contract; the model references its MTL and that MTL references its texture.
-- [ ] Sample documentation explains serving/configuring the example, remote opt-in, unique output folders, supported material scope and per-file provenance without exposing private paths.
-- [ ] The sample imports twice through the actual hosted route with correct texture binding and no overwrite; fixture rights/authorship are documented.
+- [x] Relative catalog URLs and bundle paths match the structured contract; the model references its MTL and that MTL references its texture.
+- [x] Sample documentation explains serving/configuring the example, remote opt-in, unique output folders, supported material scope and per-file provenance without exposing private paths.
+- [x] The sample imports twice through the actual hosted route with correct texture binding and no overwrite; fixture rights/authorship are documented.
 
 **Verification:** Validate JSON/paths, serve the directory through the controlled loopback fixture and run `unity command test run --mode editor --filter HostedDependencyTests --async-tests true --format json` if the sample changes its tested inputs; perform the sample window journey once on its final content.
 
@@ -315,14 +333,16 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T14: Align current safety and usage documents
 
-- [ ] Complete T14.
+- [x] Complete T14.
+
+T14 verified: AGENTS, requirements, architecture, testing and package instructions now point to the [implemented V1 contract](../Package/Documentation~/DependencyImports.md), with supported sources, parser/budgets, cancellation, material scope, per-file provenance and handled rollback limits. The legacy standalone API/optional CLI limitations, live Poly Haven/minimum-version gaps and broader unmeasured requirements remain explicit. Relative-link and mirrored-plan checks are recorded in [documentation evidence](../TestResults/dependency-doc-check.json).
 
 **Description:** Describe verified behavior and the intentional boundary change from blanket dependency rejection to supported resolved bundles.
 
 **Acceptance criteria:**
-- [ ] AGENTS, requirements and architecture agree on the new supported cases while preserving unresolved rejection, budgets, local-root limits, explicit authorization and curation separation.
-- [ ] Package instructions cover both sources, cancellation, materials, provenance and handled-failure limits; tests/documentation distinguish implemented outcomes from deferred PBR/crash/FBX inference work.
-- [ ] Existing optional CLI limitations remain honest; do not claim sample discovery/compilation or live provider compatibility without corresponding execution.
+- [x] AGENTS, requirements and architecture agree on the new supported cases while preserving unresolved rejection, budgets, local-root limits, explicit authorization and curation separation.
+- [x] Package instructions cover both sources, cancellation, materials, provenance and handled-failure limits; tests/documentation distinguish implemented outcomes from deferred PBR/crash/FBX inference work.
+- [x] Existing optional CLI limitations remain honest; do not claim sample discovery/compilation or live provider compatibility without corresponding execution.
 
 **Verification:** Check relative links, identifiers, policy numbers and claims against final source/test evidence. Markdown-only edits do not trigger an extra Unity run.
 
@@ -334,14 +354,16 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Task T15: Record evidence and mirrored plan notes
 
-- [ ] Complete T15.
+- [x] Complete T15.
+
+T15 verified: historical implementation plans received identical follow-up notes; SHA-256 `ec367d58d324796985d11da26229333cafb1a7f647e71750edf3b58d274b0228` matches both copies. Current-state/delivery/index/root instructions distinguish the focused DI work from unfinished broader D2/D3/D5/D6/release work and untouched server/admin scope. The [implementation session record](../Docs/log-2026-11-15-dependency-imports.md) records commands, red/green failures, runtime evidence, ownership/cleanup and limits; the original planning record remains historical. Final counts and cleanup are recorded below after T16.
 
 **Description:** Preserve the historical plans while adding aligned implementation-status notes and updating the current-state/delivery/session handoff with evidence actually obtained.
 
 **Acceptance criteria:**
-- [ ] Both historical implementation-plan copies stay identical; new status text links current behavior and does not turn old estimates into commitments.
-- [ ] Current state and delivery progress distinguish completed DI gates from remaining D2/D3/D4/D6/release work, with exact test/runtime counts and artifact locations.
-- [ ] The session record separates intentional edits, Editor/bootstrap side effects, fixture cleanup, unresolved limits and checks not run.
+- [x] Both historical implementation-plan copies stay identical; new status text links current behavior and does not turn old estimates into commitments.
+- [x] Current state and delivery progress distinguish completed DI gates from remaining D2/D3/D4/D6/release work, with exact test/runtime counts and artifact locations.
+- [x] The session record separates intentional edits, Editor/bootstrap side effects, fixture cleanup, unresolved limits and checks not run.
 
 **Verification:** Check Markdown links and claims; compare the two historical files' SHA-256 after any mirrored edit. Record missing runtime evidence explicitly rather than filling it with the old 14-test result.
 
@@ -353,20 +375,24 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Checkpoint E: Documentation matches implementation
 
-- [ ] T13–T15 samples and usage instructions match the tested contract; mirrored historical notes match and links resolve.
-- [ ] Current policy, acceptance results, limits and optional CLI status are consistent; no release-readiness claim exceeds evidence.
-- [ ] Remaining feature acceptance work is listed for T16; no implementation task is checked complete on the basis of documentation alone.
+- [x] T13–T15 samples and usage instructions match the tested contract; mirrored historical notes match and links resolve.
+- [x] Current policy, acceptance results, limits and optional CLI status are consistent; no release-readiness claim exceeds evidence.
+- [x] Remaining feature acceptance work is listed for T16; no implementation task is checked complete on the basis of documentation alone.
 
 ## Task T16: Run final feature acceptance
 
-- [ ] Complete T16.
+- [x] Complete T16.
+
+T16 complete: final authored suites each passed **175/175**, zero failed/skipped/inconclusive: URP workbench **84.65 s** ([JSON](../TestResults/dependency-import-final-workbench.json)); disposable host without Pipeline **74.298 s** ([XML](../TestResults/dependency-import-final-isolated.xml), [log](../TestResults/dependency-import-final-isolated.log)). The source and portable FBX fixture are final. Compile status is up_to_date / failed=false / errors=[]; current Console has zero errors and 71 retained native/fixture warnings, including one worker warning during disposable cleanup; historical captured errors were not cleared. Four final local/hosted Dark/Light window runs each verified two imports, six files, two records, texture bindings, hashes and focused keyboard submission. Final authored lifecycle tests include failure/retry, cancellation and stale work; sample and declared Poly-style FBX repeat imports also pass. The [session acceptance map](../Docs/log-2026-11-15-dependency-imports.md) maps DI-01–DI-08 and records normal/narrow visual observations, limits and exact commands. [Final aggregate evidence](../TestResults/dependency-import-results.json).
+
+Owned Assets fixtures, staging, descriptors, check windows, Preferences, disposable host and temporary checkout copies were cleaned. Original Dark/Inter appearance and maximized stopped Editor were restored; auto-tick disabled nonpersistently. Protected project settings/provenance hashes and annotation absence are unchanged across final window checks. Existing normal Asset Explorer window and concurrent server/admin work were left alone. Existing `.meta` GUIDs are preserved. [Cleanup inspection](../TestResults/dependency-cleanup-editor.json), [protected files](../TestResults/dependency-protected-after.json). The sample's checkout-level CRLF failure was reproduced and fixed with scoped attributes; all three checked-out members now match their declared size/MD5. No tests were skipped and no acceptance criteria weakened.
 
 **Description:** Run final compilation, the complete authored assembly and the actual local/hosted window journeys on the final source, then publish a concise evidence-backed handoff.
 
 **Acceptance criteria:**
-- [ ] DI-01–DI-08 are mapped to passing evidence; the final authored suite has a nonzero count, zero failures and no unexplained skips, and current Console/compiler state is checked without clearing unrelated logs.
-- [ ] Local OBJ and hosted/Poly-style declared fixtures each demonstrate reviewed-set import, real material binding, distinct repeat folders, provenance and failure/cancellation cleanup. Record both themes, keyboard and narrow-layout/lifetime checks actually executed.
-- [ ] User settings/curation/unrelated assets are preserved, owned fixtures/windows are cleaned, auto-tick/Editor state is reported, and the spec is marked implemented only if its required work is satisfied.
+- [x] DI-01–DI-08 are mapped to passing evidence; the final authored suite has a nonzero count, zero failures and no unexplained skips, and current Console/compiler state is checked without clearing unrelated logs.
+- [x] Local OBJ and hosted/Poly-style declared fixtures each demonstrate reviewed-set import, real material binding, distinct repeat folders, provenance and failure/cancellation cleanup. Record both themes, keyboard and narrow-layout/lifetime checks actually executed.
+- [x] User settings/curation/unrelated assets are preserved, owned fixtures/windows are cleaned, auto-tick/Editor state is reported, and the spec is marked implemented only if its required work is satisfied.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json`, poll status and inspect `unity command console status --format json`. Execute a reviewable smoke helper, inspect binding objects/screenshots/records, validate changed Markdown links and record exact versions/results. Live Poly Haven is optional additional evidence; minimum-version and optional CLI discovery remain separate gates.
 
@@ -378,6 +404,6 @@ T06 completion: metadata collision and unexpected-output tests both reproduced o
 
 ## Final checkpoint
 
-- [ ] Every task is complete with evidence, or an explicitly reviewed scope change accounts for it; no unmet safety/material requirement is silently dropped.
-- [ ] Final integration, compatibility, docs, owned rollback and runtime verification satisfy the feature's completion standard.
-- [ ] Present changes, actual counts/results, limits and artifact links for user review. No merge/deployment or unrelated work is included.
+- [x] Every task is complete with evidence, or an explicitly reviewed scope change accounts for it; no unmet safety/material requirement is silently dropped.
+- [x] Final integration, compatibility, docs, owned rollback and runtime verification satisfy the feature's completion standard.
+- [x] Present changes, actual counts/results, limits and artifact links for user review. No merge/deployment or unrelated work is included.

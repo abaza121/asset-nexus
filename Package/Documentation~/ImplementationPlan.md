@@ -163,3 +163,8 @@ Total planning effort **50–75 hours** (estimates only, not benchmarked). The c
 - **Annotations** are flat JSON: no schema version/migration or conflict detection yet. Avoid simultaneous writes from multiple Editor processes.
 - **Provider capabilities/auth** and true multi-page server-side search aren't yet in contract. Add structured capability metadata and credentials in a secure store before private enterprise providers.
 - **Import** currently lacks transactions or rollback if the final post-copy metadata write fails. Add importer job state and idempotency keys before unattended automation.
+
+
+## Dependency-import follow-up (2026-11-15)
+
+This plan is preserved historical context; its estimates are not new commitments. Dependency-aware imports V1 were separately approved and implemented using one prepared import service for local OBJ discovery and declared hosted/Poly Haven files. The package documentation `DependencyImports.md` records current usage/safety and links the approved delta and execution record. In a workspace checkout, `tasks/todo.md` and `Docs/log-2026-11-15-dependency-imports.md` are authoritative for commands, actual counts/results, failure recovery and remaining compatibility/release limits. Broader curation, performance, optional CLI and release gates remain separate. No server/admin or publication work is included.

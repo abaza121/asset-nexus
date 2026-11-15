@@ -1,6 +1,6 @@
 # Spec delta: dependency-aware Unity imports — V1
 
-Status: approved by the user for implementation on 2026-11-15. Implementation and verification are in progress; see tasks/todo.md for evidence and remaining work.
+Status: implemented and verified on 2026-11-15 under the user's approval. T01-T16 and DI-01-DI-08 have final execution evidence; see [task results](tasks/todo.md) and [implementation record](Docs/log-2026-11-15-dependency-imports.md). Recorded compatibility and material-scope limits remain in force.
 
 Date: 2026-11-15.
 
@@ -15,7 +15,7 @@ This is one import capability with different dependency sources and one shared i
 
 This delta extends [FR-06/07](Docs/requirements.md), the [technical architecture](Docs/TechnicalArchitecture.md), and the [selected-asset import implementation](Docs/log-2026-11-14-selected-asset-import.md). Those documents supply unchanged setup, style and identity conventions. The existing dependency rejection is replaced only for supported, fully resolved import plans.
 
-## Current behavior
+## Pre-implementation baseline
 
 - [AssetVariant](Package/Editor/Core/Models.cs) exposes only `HasDependencies`, with no companion locations or paths.
 - [PolyHavenProvider](Package/Editor/Providers/PolyHavenProvider.cs) detects `include` but discards its contents. [HostedJsonProvider](Package/Editor/Providers/HostedJsonProvider.cs) similarly detects a nonempty dependency array without normalizing files.

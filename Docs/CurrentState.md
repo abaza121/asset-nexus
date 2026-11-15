@@ -4,6 +4,10 @@ This is a filesystem and source inspection, not a successful Unity build or runt
 
 **Subsequent implementation:** selected-asset import controls and EditMode tests were added later on 2026-11-14. The historical inventory below remains the documentation baseline; use the [selected-asset import record](log-2026-11-14-selected-asset-import.md) for new compilation, test and smoke evidence.
 
+## Dependency import delivery (2026-11-15)
+
+The approved T01–T16 follow-up is tracked in [tasks/todo.md](../tasks/todo.md), with fresh [execution evidence](log-2026-11-15-dependency-imports.md) and the [current import contract](../Package/Documentation~/DependencyImports.md). It implements local OBJ discovery and declared hosted/Poly Haven bundles, native material checks, per-file provenance and handled rollback. Final import acceptance passed **175/175** in the URP workbench and **175/175** in a disposable host without Pipeline, zero failures/skips/inconclusive ([final results](../TestResults/dependency-import-results.json)). Historical baseline statements remain dated observations. This does not complete all D2 provider/schema work, D3 curation recovery, D5 performance/accessibility measurements, D6 CLI discovery or D7 release/minimum-version gates. No server/admin implementation is included.
+
 ## Workspace map
 
 ```text

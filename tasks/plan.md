@@ -2,7 +2,7 @@
 
 Source spec: [SPEC-dependency-aware-imports.md](../SPEC-dependency-aware-imports.md).
 
-Date: 2026-11-15. Status: approved by the user for execution through T01–T16; implementation is in progress. Task state lives only in [todo.md](todo.md); the ordered index below is not a second checklist.
+Date: 2026-11-15. Status: approved by the user for execution through T01–T16; implementation and T01-T16 verification are complete. Task state lives only in [todo.md](todo.md); the ordered index below is not a second checklist.
 
 ## Overview
 
