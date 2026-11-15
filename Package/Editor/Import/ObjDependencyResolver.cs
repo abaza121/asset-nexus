@@ -20,17 +20,23 @@ namespace Example.AssetExplorer
 
         public static Task<ImportPlan> ResolveAsync(string objPath, CancellationToken ct)
         {
-            return Task.Run(() => Resolve(objPath, ct), ct);
+            return Task.Run(() => Resolve(objPath, null, ct), ct);
         }
 
-        private static ImportPlan Resolve(string objPath, CancellationToken ct)
+        internal static Task<ImportPlan> ResolveSnapshotAsync(string objPath, string root, CancellationToken ct)
+        {
+            return Task.Run(() => Resolve(objPath, root, ct), ct);
+        }
+
+        private static ImportPlan Resolve(string objPath, string sourceRoot, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             string model = Path.GetFullPath(objPath);
             if (!string.Equals(Path.GetExtension(model), ".obj", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Only local OBJ discovery is supported.");
-            string root = Path.GetDirectoryName(model);
+            string root = sourceRoot == null ? Path.GetDirectoryName(model) : Path.GetFullPath(sourceRoot);
+            if (!model.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Model escapes source boundary.");
             CheckRoute(model);
-            var variant = new AssetVariant { LocalPath = model, PrimaryPath = Path.GetFileName(model), SizeBytes = new FileInfo(model).Length };
+            var variant = new AssetVariant { LocalPath = model, PrimaryPath = model.Substring(root.Length + 1).Replace('\\', '/'), SizeBytes = new FileInfo(model).Length };
             ImportPathPolicy.Validate(variant.PrimaryPath);
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { variant.PrimaryPath };
             foreach (var line in Lines(model, false, ct))
@@ -40,7 +46,7 @@ namespace Example.AssetExplorer
                 if (tokens.Count == 1) throw new ArgumentException("Empty mtllib reference.");
                 for (int i = 1; i < tokens.Count; i++)
                 {
-                    string mtl = ResolveReference(root, root, tokens[i]);
+                    string mtl = ResolveReference(root, Path.GetDirectoryName(model), tokens[i]);
                     if (!string.Equals(Path.GetExtension(mtl), ".mtl", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Unsupported material library: " + tokens[i]);
                     if (!Add(variant, root, mtl, visited)) continue;
                     foreach (var materialLine in Lines(mtl, true, ct))

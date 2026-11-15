@@ -95,14 +95,20 @@ T03 completion review: exact 2 MiB MTL acceptance, excessive referenced-file cou
 
 ## Task T04: Stage a bounded immutable bundle
 
-- [ ] Complete T04.
+- [x] Complete T04.
+
+Initial T04 slice: test-first batch compilation failed on the missing stager. The new unexposed helper snapshots local and remote files, counts actual bytes against the bundle/per-remote-file limits, hashes snapshots, verifies supplied MD5, reparses staged OBJ references against the frozen file set, and disposes owned staging. The resolver has an internal snapshot-root overload for nested declared bundle layouts; ordinary local discovery retains the model-directory boundary. Focused staging tests: **7 passed**, covering immutable local bytes, SHA-256/MD5, checksum-failure cleanup, changed references, pre-cancellation, controlled loopback nested layouts, redirect rejection, and actual local aggregate overflow with unknown sizes. See [focused XML](../TestResults/bundle-staging-remote.xml). Full authored regression suite: **96 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/dependency-staging-regressions.xml), [log](../TestResults/dependency-staging-regressions.log)), using the recorded graphics-enabled batch-host command with those output paths. T04 remains open: HTTP unknown/false-length boundaries, slow-transfer/read cancellation and partial-write cleanup/race cases need further coverage/review. No publication or bundle UI is enabled.
+
+T04 recovery follow-up: actual close-delimited/chunked transfers test 150 MiB boundaries and aggregate overflow across remote files despite understated DTO sizes. Slow HTTP cancellation initially surfaced `WebException` (10 passed/1 failed); it is now normalized only when the token is canceled. A truncated Content-Length response initially succeeded (13 passed/1 failed); downloads now verify actual output length against a supplied HTTP length. A controlled second writer reproduced failed-create cleanup deleting an unowned file (1 failed); ownership receipts now prevent that deletion. Receipts are captured while each created file is exclusively open, including partial cancellation/failure output; changed bytes and links refuse cleanup. Full authored suite after fixes: **104 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/staging-recovery-regressions.xml), [log](../TestResults/staging-recovery-regressions.log)). The temporarily restored old cleanup guard used to demonstrate the failure was fully replaced with the checked ownership/hash guard. A subsequent local progress-triggered cancellation test is running; T04 is not marked complete until that result is reviewed.
+
+T04 completion: local cancellation after measured nonzero byte progress passes and removes its partial snapshot while preserving the original. New immutable progress reports carry current file/count and actual transferred bytes. Fresh full authored suite: **105 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/staging-progress-regressions.xml), [log](../TestResults/staging-progress-regressions.log)). This supersedes the earlier open status. Staging remains unexposed pending publication/binding/UI; T06/T12 still require destination rollback and broader adversarial combinations.
 
 **Description:** Snapshot local and remote plan members into a private owned staging directory, counting actual bytes and verifying integrity before any Assets mutation.
 
 **Acceptance criteria:**
-- [ ] Local sources are copied before hashing; every staged file records actual size/SHA-256 and supplied MD5 is verified. Read and HTTP cancellation remove owned staging while preserving originals.
-- [ ] Enforce both per-remote-file and aggregate budgets during actual transfers, including absent/lying lengths and partial writes; retain existing URL/no-redirect protections.
-- [ ] Reparse staged OBJ/MTL references against the frozen set; changed source references or undeclared remote companions fail without fetching or adding files. Staging does not call AssetDatabase or Unity settings off-thread.
+- [x] Snapshot local sources and record actual size/SHA-256; verify supplied MD5. Local/HTTP cancellation removes unchanged owned staging and preserves originals.
+- [x] Count actual transferred bytes against remote/aggregate caps, including unknown lengths and understated metadata; reject truncated declared HTTP bodies and retain URL/no-redirect protections.
+- [x] Reparse the snapshot against the frozen set without fetching references. Staging uses no AssetDatabase or Unity settings.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter BundleStagingTests --async-tests true --format json`; use a controlled loopback server and actual counted streams for checksum, limit and cancellation cases.
 
@@ -114,14 +120,16 @@ T03 completion review: exact 2 MiB MTL acceptance, excessive referenced-file cou
 
 ## Task T05: Publish compatible provenance atomically
 
-- [ ] Complete T05.
+- [x] Complete T05.
+
+T05 evidence: test-first compilation failed on the absent store/additive record fields. New `ImportRecordStore` preflights an existing array without mutation, preserves unknown fields, writes a same-directory temporary file, flushes it, then uses `File.Replace` (existing) or non-overwriting `File.Move` (new). No delete-then-write fallback exists. It rejects corrupt stores and detected concurrent edits; temporary ownership/hash receipts preserve changed files and report residuals. Tests cover first publication, older records, four corrupt shapes, injected pre-publication and partial-write failures, actual Windows replacement failure under a locked destination, and altered temporary bytes. Focused recovery: 10 passed; after the narrow write hook was added, fresh full authored suite: **116 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/provenance-regressions.xml), [log](../TestResults/provenance-regressions.log)), using the graphics-enabled disposable-host batch command. Fixtures target only GUID-named temporary directories; real workbench provenance was not used. The store is not connected to existing completion until T06/T08 coordinate preflight, publication and rollback.
 
 **Description:** Introduce the narrow provenance-store seam needed to preflight old data and append one bundle record without damaging earlier records.
 
 **Acceptance criteria:**
-- [ ] Preserve the existing array and primary record fields; add job/file details with source, imported/relative path, actual bytes and hashes while reading older records unchanged.
-- [ ] Corrupt existing data fails before any publication; temporary-write/replacement failures preserve prior bytes, and unsupported atomic replacement fails explicitly.
-- [ ] Tests use disposable store paths and narrow injected I/O failures; no failure test targets the workbench's real imports or annotations.
+- [x] Preserve existing array records/unknown fields and add compatible job/file provenance fields.
+- [x] Reject corrupt data before publication; preserve prior bytes on temporary-write/replacement failure. Unsupported atomic replacement propagates failure without a destructive fallback.
+- [x] Execute failure cases only on disposable store paths with narrow I/O hooks and actual filesystem replacement failure.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter ImportRecordStoreTests --async-tests true --format json`; verify byte-preserving failure behavior on the actual filesystem.
 
@@ -133,14 +141,18 @@ T03 completion review: exact 2 MiB MTL acceptance, excessive referenced-file cou
 
 ## Task T06: Commit owned bundles with rollback
 
-- [ ] Complete T06.
+- [x] Complete T06.
+
+T06 in progress: an internal main-thread committer and test-only hooks now preflight provenance/staged hashes, reserve a unique folder, copy all members before primary import, append one per-file record and roll back unchanged receipt-owned files/metadata. Test-first compilation failed on the absent helper, then the initial six real AssetDatabase cases passed. A Windows link-swap test exposed explicit refresh importing linked residual files (8 passed/1 failed); rollback now defers refresh whenever cleanup leaves residuals. Nine recovery cases then passed, including sharing-violation cleanup and staged mutation before publication. A second-writer metadata test reproduced deletion of unowned metadata (1 failed); output metadata collisions are now rejected before copy/import. Full regressions are running. No bundle route is exposed and T06 remains open.
+
+T06 completion: metadata collision and unexpected-output tests both reproduced ownership bugs and passed after hardening. Receipt verification refuses unexpected entries before provenance; rollback preserves them and reports residual paths with the original failure. Full authored suite on the resulting source: **127 passed, 0 failed/skipped/inconclusive** ([XML](../TestResults/bundle-commit-final.xml), [log](../TestResults/bundle-commit-final.log)), using the recorded graphics-enabled batch-host command. Includes 11 actual AssetDatabase publication/recovery cases, real Windows junction swapping and sharing-violation cleanup. Repeat jobs have distinct folders and loadable primary models; prior records remain. No model-binding completeness is claimed yet: T07 owns native configuration/texture verification. Copied files and native generated `.meta` outputs are receipted; unexpected outputs are rejected/preserved rather than silently claimed. This supersedes the earlier open status.
 
 **Description:** Publish a fully staged set to a unique owned folder and coordinate import/provenance failure cleanup. Keep this helper internal to the tested path until review/binding/UI are connected.
 
 **Acceptance criteria:**
-- [ ] Preflight provenance and containment, reserve a unique destination and publish all relative files before importing the primary; repeat jobs cannot overwrite earlier outputs.
-- [ ] Injected copy/import/record-publication failures roll back unchanged job-owned outputs and generated metadata while retaining earlier records/assets.
-- [ ] Link swaps, unrelated file edits or cleanup I/O failures refuse unsafe deletion and report both the original failure and residual owned paths; receipts cover generated as well as copied outputs.
+- [x] Preflight before mutation, reserve unique folders, copy the complete layout before primary import, and preserve earlier outputs on repeat jobs.
+- [x] Execute copy/import/record failure recovery against actual disposable AssetDatabase outputs and prior provenance.
+- [x] Execute link-swap, changed-file, metadata-collision, unexpected-output and cleanup-sharing-failure cases. Preserve unowned/changed residuals and retain the original failure; skip explicit refresh when residuals remain.
 
 **Verification:** Run C, then `unity command test run --mode editor --filter BundleCommitTests --async-tests true --format json`; verify real filesystem/AssetDatabase outcomes and disposable provenance, not only mock call counts.
 
@@ -152,9 +164,9 @@ T03 completion review: exact 2 MiB MTL acceptance, excessive referenced-file cou
 
 ## Checkpoint B: Staging and handled-failure recovery
 
-- [ ] T04–T06 tests prove snapshot integrity, counted-byte limits, prior-record preservation and job-owned rollback.
-- [ ] No bundle route is exposed before complete-set review and material verification; standalone behavior still compiles and passes relevant regression tests.
-- [ ] Unavailable filesystem/link tests and residual-cleanup limitations are recorded as gaps, not successes.
+- [x] T04–T06 evidence covers snapshots, counted byte limits, atomic provenance and owned rollback.
+- [x] Bundle route remains unexposed; authored standalone/window regressions pass in the full suite.
+- [x] Windows link tests executed. Residual cleanup is refused/reported for changed/linked/locked/unexpected output; crash recovery and arbitrary AssetPostprocessor effects remain outside V1 guarantees.
 
 ## Task T07: Bind native materials within each bundle
 

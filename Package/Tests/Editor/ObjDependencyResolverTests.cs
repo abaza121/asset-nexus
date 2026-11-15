@@ -123,7 +123,7 @@ namespace Example.AssetExplorer.Tests
             string link = Path.Combine(root, "linked");
             var start = new ProcessStartInfo("powershell.exe")
             {
-                Arguments = "-NoProfile -NonInteractive -Command \"New-Item -ItemType Junction -Path '" + link + "' -Target '" + Path.Combine(root, "real") + "' | Out-Null\"",
+                Arguments = "-NoProfile -NonInteractive -Command \"New-Item -ItemType Junction -Path '" + link.Replace("'", "''") + "' -Target '" + Path.Combine(root, "real").Replace("'", "''") + "' | Out-Null\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };

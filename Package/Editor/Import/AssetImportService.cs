@@ -33,6 +33,18 @@ namespace Example.AssetExplorer
         public string License;
         public string Sha256;
         public string ImportedUtc;
+        public string JobId;
+        public ImportFileRecord[] Files;
+    }
+
+    public sealed class ImportFileRecord
+    {
+        public string RelativePath;
+        public string AssetPath;
+        public string Source;
+        public long SizeBytes;
+        public string Sha256;
+        public string Md5;
     }
 
     public static class AssetImportService

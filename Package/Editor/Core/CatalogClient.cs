@@ -66,19 +66,39 @@ namespace Example.AssetExplorer
 
         public static async Task DownloadAsync(string url, string file, CancellationToken ct)
         {
-            ValidateUrl(url);
-            using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength > MaxDownloadBytes)
-                    throw new InvalidOperationException("Download exceeds the 150 MiB MVP limit.");
-                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    await CopyLimited(input, output, MaxDownloadBytes, ct).ConfigureAwait(false);
-            }
+            await DownloadAsync(url, file, MaxDownloadBytes, ct).ConfigureAwait(false);
         }
 
-        private static async Task CopyLimited(Stream input, Stream output, long limit, CancellationToken ct)
+        internal static async Task DownloadAsync(string url, string file, long remainingBytes, CancellationToken ct, Action<FileStream> snapshotReceipt = null, Action<long> transferred = null)
+        {
+            ValidateUrl(url);
+            long limit = Math.Min(MaxDownloadBytes, remainingBytes);
+            if (limit < 0) throw new InvalidOperationException("Bundle byte limit exceeded.");
+            try
+            {
+                using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                {
+                    response.EnsureSuccessStatusCode();
+                    if (response.Content.Headers.ContentLength > limit)
+                        throw new InvalidOperationException("Download exceeds the remaining transfer byte limit.");
+                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                    {
+                        try
+                        {
+                            await CopyLimited(input, output, limit, ct, transferred).ConfigureAwait(false);
+                            if (response.Content.Headers.ContentLength.HasValue && output.Length != response.Content.Headers.ContentLength.Value)
+                                throw new InvalidDataException("Download ended before the declared Content-Length.");
+                        }
+                        finally { snapshotReceipt?.Invoke(output); }
+                    }
+                }
+            }
+            catch (Exception error) when (ct.IsCancellationRequested)
+            { throw new OperationCanceledException("Download canceled.", error, ct); }
+        }
+
+        private static async Task CopyLimited(Stream input, Stream output, long limit, CancellationToken ct, Action<long> transferred = null)
         {
             var buf = new byte[64 * 1024];
             long total = 0;
@@ -89,6 +109,7 @@ namespace Example.AssetExplorer
                 total += count;
                 if (total > limit) throw new InvalidOperationException("Transfer exceeded configured size limit.");
                 await output.WriteAsync(buf, 0, count, ct).ConfigureAwait(false);
+                transferred?.Invoke(total);
             }
         }
     }
