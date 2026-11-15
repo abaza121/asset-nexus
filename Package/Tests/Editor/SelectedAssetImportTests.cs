@@ -39,11 +39,12 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
-        public void ImportControlsPrecedeAnnotationsAndSelectKnownVariant()
+        public async Task ImportControlsPrecedeAnnotationsAndSelectKnownVariant()
         {
             Select(Asset(new AssetVariant { Id = "original", LocalPath = sourcePath, Format = "obj" }));
             var import = details.Q<Button>("importSelectedAsset");
             Assert.That(import, Is.Not.Null, "The primary import action must be easy to find.");
+            await WaitForReady();
             Assert.That(import.enabledSelf, Is.True);
             Assert.That(details.Q<DropdownField>("importVariant").index, Is.EqualTo(0));
             var children = details.contentContainer.Children().ToList();
@@ -61,7 +62,7 @@ namespace Example.AssetExplorer.Tests
             Assert.That(provider.Requested, Is.True);
             Assert.That(details.Q<Button>("importSelectedAsset").enabledSelf, Is.False);
             provider.Result.SetResult(new[] { new AssetVariant { Id = "original", LocalPath = sourcePath } });
-            await Task.Yield();
+            await WaitForReady();
             Assert.That(details.Q<Button>("importSelectedAsset").enabledSelf, Is.True);
         }
 
@@ -90,12 +91,19 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
-        public void DeclaredCompanionsRemainBlockedEvenWithoutLegacyFlag()
+        public async Task LegacyCallsRejectCompanionsAndMissingLocalSetStaysBlocked()
         {
             var variant = new AssetVariant { LocalPath = sourcePath };
             variant.Dependencies.Add(new ImportFile { RelativePath = "texture.png", LocalPath = "C:/texture.png" });
+            Assert.That(AssetImportService.GetImportBlockReason(variant), Does.Contain("companion"));
             Select(Asset(variant));
+            for (int i = 0; i < 200 && details.Q<Label>("importStatus").text.Contains("Resolving"); i++) await Task.Delay(10);
             Assert.That(details.Q<Button>("importSelectedAsset").enabledSelf, Is.False);
+        }
+
+        private async Task WaitForReady()
+        {
+            for (int i = 0; i < 200 && !details.Q<Button>("importSelectedAsset").enabledSelf; i++) await Task.Delay(10);
         }
 
         [Test]

@@ -31,7 +31,8 @@ namespace Example.AssetExplorer
         private async Task<List<CatalogAsset>> LoadAsync(CancellationToken ct)
         {
             if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
-            var root = JObject.Parse(await CatalogClient.GetJsonAsync(manifestUrl, ct).ConfigureAwait(false));
+            var root = JObject.Parse(await CatalogClient.GetJsonAsync(manifestUrl, ct).ConfigureAwait(false),
+                new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             var entries = root["assets"] as JArray
                 ?? throw new FormatException("Hosted catalog must have an assets array.");
             DisplayName = (string)root["name"] ?? DisplayName;
@@ -58,22 +59,44 @@ namespace Example.AssetExplorer
                 if (entry["downloads"] is JArray downloads)
                     foreach (JObject download in downloads.OfType<JObject>())
                     {
-                        var url = Resolve((string)download["url"]);
-                        if (string.IsNullOrWhiteSpace(url)) continue;
-                        asset.Variants.Add(new AssetVariant
-                        {
-                            Id = (string)download["id"] ?? (string)download["format"] ?? "original",
-                            Format = (string)download["format"] ?? "",
-                            DownloadUrl = url,
-                            SizeBytes = (long?)download["sizeBytes"],
-                            HasDependencies = (download["dependencies"] as JArray)?.Count > 0
-                        });
+                        asset.Variants.Add(ParseDownload(download));
                     }
                 items.Add(asset);
             }
             cached = items;
             nextFetchUtc = DateTime.UtcNow.AddMinutes(5);
             return items;
+        }
+
+        private AssetVariant ParseDownload(JObject download)
+        {
+            var variant = new AssetVariant
+            {
+                Id = (string)download["id"] ?? (string)download["format"] ?? "original",
+                Format = (string)download["format"] ?? "",
+                HasDependencies = download.Property("dependencies") != null
+            };
+            try
+            {
+                string url = download["url"]?.Type == JTokenType.String ? Resolve((string)download["url"]) : "";
+                string primaryPath = download.Property("path") == null ? DependencyMetadata.DefaultPath(url) :
+                    download["path"]?.Type == JTokenType.String ? (string)download["path"] : throw new FormatException("Invalid primary path.");
+                DependencyMetadata.SetPrimary(variant, DependencyMetadata.ReadFile(download, primaryPath, Resolve, "sizeBytes"));
+                if (download.Property("dependencies") != null)
+                {
+                    if (!(download["dependencies"] is JArray dependencies)) throw new FormatException("Dependencies must be a structured file array.");
+                    variant.HasDependencies = dependencies.Count > 0;
+                    foreach (var token in dependencies)
+                    {
+                        if (!(token is JObject file) || file["path"]?.Type != JTokenType.String) throw new FormatException("Structured companion paths and URLs are required; legacy strings are unresolved.");
+                        variant.Dependencies.Add(DependencyMetadata.ReadFile(file, (string)file["path"], Resolve, "sizeBytes"));
+                    }
+                }
+                ImportPlan.Create(variant);
+            }
+            catch (Exception error) when (error is ArgumentException || error is FormatException || error is InvalidOperationException || error is OverflowException)
+            { variant.DependencyError = "Unresolved hosted variant: " + error.Message; }
+            return variant;
         }
 
         private string Resolve(string url)

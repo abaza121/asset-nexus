@@ -17,9 +17,11 @@ namespace Example.AssetExplorer
         public string FilePath;
         public string Sha256;
         public bool IsTemporary;
+        internal StagedBundle Bundle;
 
         public void Dispose()
         {
+            if (Bundle != null) { Bundle.Dispose(); return; }
             if (IsTemporary && File.Exists(FilePath)) File.Delete(FilePath);
         }
     }
@@ -49,6 +51,73 @@ namespace Example.AssetExplorer
 
     public static class AssetImportService
     {
+        public static async Task<PreparedImport> PrepareAsync(CatalogAsset asset, AssetVariant variant, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (asset == null || variant == null) throw new ArgumentNullException("Selected import");
+            var frozenAsset = new CatalogAsset
+            {
+                ProviderId = asset.ProviderId, AssetId = asset.AssetId, Name = asset.Name,
+                LicenseId = asset.LicenseId, SourceUrl = asset.SourceUrl, LocalPath = asset.LocalPath
+            };
+            var frozenVariant = JsonConvert.DeserializeObject<AssetVariant>(JsonConvert.SerializeObject(variant));
+            ImportPlan plan;
+            bool discover = !string.IsNullOrWhiteSpace(frozenVariant.LocalPath) &&
+                string.Equals(Path.GetExtension(frozenVariant.LocalPath), ".obj", StringComparison.OrdinalIgnoreCase) &&
+                !frozenVariant.HasDependencies && string.IsNullOrEmpty(frozenVariant.DependencyError) &&
+                (frozenVariant.Dependencies == null || frozenVariant.Dependencies.Count == 0);
+            if (discover) plan = await ObjDependencyResolver.ResolveAsync(frozenVariant.LocalPath, ct).ConfigureAwait(false);
+            else
+            {
+                if (string.IsNullOrWhiteSpace(frozenVariant.PrimaryPath))
+                    frozenVariant.PrimaryPath = !string.IsNullOrWhiteSpace(frozenVariant.LocalPath) ? Path.GetFileName(frozenVariant.LocalPath) :
+                        Uri.TryCreate(frozenVariant.DownloadUrl, UriKind.Absolute, out var uri) ? Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath)) : "";
+                plan = ImportPlan.Create(frozenVariant);
+                if (plan.Files.Any(file => !string.IsNullOrWhiteSpace(file.LocalPath)))
+                {
+                    await Task.Run(() =>
+                    {
+                        string sourceRoot = !string.IsNullOrWhiteSpace(plan.Files[0].LocalPath) ? Path.GetDirectoryName(Path.GetFullPath(plan.Files[0].LocalPath)) : null;
+                        foreach (var file in plan.Files)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            if (string.IsNullOrWhiteSpace(file.LocalPath)) continue;
+                            string full = Path.GetFullPath(file.LocalPath);
+                            BundleStager.CheckRoute(full);
+                            if (plan.Files.Count > 1 && (sourceRoot == null || !full.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                                throw new ArgumentException("Local companion escapes the model directory: " + file.RelativePath);
+                            if (!File.Exists(full)) throw new FileNotFoundException("Required local file is missing: " + file.RelativePath);
+                        }
+                    }, ct).ConfigureAwait(false);
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            return new PreparedImport(frozenAsset, frozenVariant, plan);
+        }
+
+        public static string GetPreparedImportBlockReason(PreparedImport prepared)
+        {
+            if (prepared == null) return "Prepare the selected file set first.";
+            if (prepared.Plan.Files.Any(file => !string.IsNullOrWhiteSpace(file.DownloadUrl)) && !ExplorerSettings.instance.AllowRemoteImports)
+                return "Remote imports disabled. Enable them in Provider settings and click Apply provider settings.";
+            return null;
+        }
+
+        public static async Task<StagedAsset> StagePreparedAsync(PreparedImport prepared, CancellationToken ct, IProgress<BundleStageProgress> progress = null)
+        {
+            ct.ThrowIfCancellationRequested();
+            string reason = GetPreparedImportBlockReason(prepared);
+            if (reason != null) throw new InvalidOperationException(reason);
+            string staging = Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath), "Library/AssetExplorer/Staging");
+            var bundle = await BundleStager.StageAsync(prepared.Plan, staging, ct, progress).ConfigureAwait(false);
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                return new StagedAsset { Asset = prepared.Asset, Variant = prepared.Variant, Bundle = bundle, FilePath = bundle.Files[0].StagedPath, Sha256 = bundle.Files[0].Sha256 };
+            }
+            catch { bundle.Dispose(); throw; }
+        }
+
         // No archives, scripts, executable content or Unity packages in MVP.
         private static readonly HashSet<string> Allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { ".fbx", ".obj", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg" };
@@ -139,8 +208,19 @@ namespace Example.AssetExplorer
         // Must be called on the Unity Editor main thread (including when invoked via CLI).
         public static string CompleteImport(StagedAsset staged, string destination = "Assets/ImportedCatalog")
         {
+            return CompleteImport(staged, destination, null);
+        }
+
+        internal static string CompleteImport(StagedAsset staged, string destination, ImportRecordStore store)
+        {
+            Exception failure = null;
             try
             {
+                if (staged.Bundle != null)
+                {
+                    store = store ?? new ImportRecordStore(Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath), "ProjectSettings/AssetExplorer/imports.json"));
+                    return BundleCommitter.Complete(staged.Bundle, staged.Asset, staged.Variant, store, destination, standalone: staged.Bundle.Files.Count == 1);
+                }
                 if (string.IsNullOrWhiteSpace(destination) ||
                     !destination.Replace('\\', '/').StartsWith("Assets/", StringComparison.Ordinal) ||
                     destination.Contains("..") || Path.IsPathRooted(destination))
@@ -171,7 +251,16 @@ namespace Example.AssetExplorer
                 });
                 return assetPath;
             }
-            finally { staged.Dispose(); }
+            catch (Exception error) { failure = error; throw; }
+            finally
+            {
+                try { staged.Dispose(); }
+                catch (Exception cleanup)
+                {
+                    if (failure != null) throw new IOException("Import failed and staging cleanup left residuals.", new AggregateException(failure, cleanup));
+                    throw new IOException("Import was published, but staging cleanup left residuals.", cleanup);
+                }
+            }
         }
 
         private static void SaveImportRecord(ImportRecord record)

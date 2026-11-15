@@ -25,6 +25,8 @@ namespace Example.AssetExplorer
         private TextField queryField;
         private Label statusLabel;
         private CatalogAsset selected;
+        private string importDestination = "Assets/ImportedCatalog";
+        private ImportRecordStore importRecordStore;
 
         [MenuItem("Window/Asset Explorer")]
         public static void ShowWindow()
@@ -48,7 +50,7 @@ namespace Example.AssetExplorer
         public void CreateGUI()
         {
             detailsCts?.Cancel();
-            service = CatalogService.CreateConfigured();
+            service = service ?? CatalogService.CreateConfigured();
             var root = rootVisualElement;
             root.Clear();
             root.style.flexDirection = FlexDirection.Column;
@@ -283,10 +285,18 @@ namespace Example.AssetExplorer
             var choices = new DropdownField("Variant") { name = "importVariant" };
             var feedback = new Label { name = "importStatus" };
             feedback.style.whiteSpace = WhiteSpace.Normal;
+            var fileSet = new Label { name = "importFileSet" };
+            fileSet.style.whiteSpace = WhiteSpace.Normal;
             var import = new Button { name = "importSelectedAsset", text = "Import into project" };
             var refresh = new Button { text = "Refresh variants" };
             var cancel = new Button { text = "Cancel import" };
             CancellationTokenSource importCts = null;
+            CancellationTokenSource prepareCts = null;
+            PreparedImport prepared = null;
+            string preparationError = null;
+            bool preparing = false;
+            bool populating = false;
+            int preparationVersion = 0;
             bool loading = false;
 
             AssetVariant ChosenVariant() => choices.index >= 0 && choices.index < variants.Count
@@ -294,26 +304,77 @@ namespace Example.AssetExplorer
 
             void UpdateControls()
             {
-                string reason = variants.Count == 0 ? "No download variants available." :
-                    AssetImportService.GetImportBlockReason(ChosenVariant());
+                string reason = variants.Count == 0 ? "No download variants available." : prepared == null ?
+                    preparationError ?? "Prepare the selected file set first." : AssetImportService.GetPreparedImportBlockReason(prepared);
                 choices.SetEnabled(!loading && importCts == null && variants.Count > 0);
                 refresh.SetEnabled(!loading && importCts == null);
-                import.SetEnabled(!loading && importCts == null && reason == null);
+                import.SetEnabled(!loading && !preparing && importCts == null && reason == null);
                 cancel.SetEnabled(importCts != null && !importCts.IsCancellationRequested);
-                feedback.text = loading ? "Loading download variants..." : reason ?? "Ready to import selected variant.";
+                feedback.text = loading ? "Loading download variants..." : preparing ? "Resolving selected files..." : reason ?? "Ready to import the reviewed file set.";
+            }
+
+            async Task PrepareChosenAsync()
+            {
+                int version = ++preparationVersion;
+                prepareCts?.Cancel();
+                prepareCts = null;
+                prepared = null;
+                preparationError = null;
+                var chosen = ChosenVariant();
+                if (chosen == null || !string.IsNullOrEmpty(chosen.DependencyError) || (chosen.HasDependencies && (chosen.Dependencies == null || chosen.Dependencies.Count == 0)))
+                {
+                    preparing = false;
+                    preparationError = chosen == null ? "Choose a download variant." : !string.IsNullOrEmpty(chosen.DependencyError) ? chosen.DependencyError : AssetImportService.GetImportBlockReason(chosen);
+                    fileSet.text = "No resolved file set.";
+                    UpdateControls();
+                    return;
+                }
+                var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                prepareCts = source;
+                var token = source.Token;
+                preparing = true;
+                fileSet.text = "Resolving selected files...";
+                UpdateControls();
+                try
+                {
+                    var result = await AssetImportService.PrepareAsync(asset, chosen, token);
+                    if (token.IsCancellationRequested || ct.IsCancellationRequested || version != preparationVersion || this == null) return;
+                    prepared = result;
+                    long knownBytes = result.Plan.Files.Sum(f => f.SizeBytes ?? 0);
+                    bool unknown = result.Plan.Files.Any(f => !f.SizeBytes.HasValue);
+                    fileSet.text = result.Plan.Files.Count + " files; " + knownBytes + " known bytes" + (unknown ? "; some sizes unknown" : "") + "\n" +
+                        string.Join("\n", result.Plan.Files.Select(f => f.RelativePath + " — " + (f.SizeBytes.HasValue ? f.SizeBytes.Value + " bytes" : "size unknown")));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    if (!token.IsCancellationRequested && version == preparationVersion) preparationError = "Preparation failed: " + ex.Message;
+                }
+                finally
+                {
+                    source.Dispose();
+                    if (ReferenceEquals(prepareCts, source)) prepareCts = null;
+                    if (!ct.IsCancellationRequested && version == preparationVersion && this != null) { preparing = false; UpdateControls(); }
+                }
             }
 
             void PopulateVariants()
             {
+                populating = true;
                 choices.choices = variants.Select(v => v.Id + " (" + v.Format +
                     (v.HasDependencies ? ", dependencies" : "") + ")").ToList();
                 int index = variants.FindIndex(v => AssetImportService.GetImportBlockReason(v) == null);
                 choices.index = variants.Count == 0 ? -1 : Math.Max(0, index);
-                UpdateControls();
+                populating = false;
+                _ = PrepareChosenAsync();
             }
 
             async Task LoadVariantsAsync()
             {
+                ++preparationVersion;
+                prepareCts?.Cancel();
+                prepared = null;
+                preparing = false;
                 loading = true;
                 UpdateControls();
                 string error = null;
@@ -340,22 +401,30 @@ namespace Example.AssetExplorer
 
             async Task ImportAsync()
             {
-                if (loading || importCts != null || ct.IsCancellationRequested) return;
-                var variant = ChosenVariant();
-                if (AssetImportService.GetImportBlockReason(variant) != null) return;
+                if (loading || preparing || importCts != null || ct.IsCancellationRequested) return;
+                var job = prepared;
+                if (AssetImportService.GetPreparedImportBlockReason(job) != null) return;
                 bool restoreFocus = import.focusController?.focusedElement == import;
                 importCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var importToken = importCts.Token;
+                var jobCts = importCts;
                 UpdateControls();
                 feedback.text = "Staging selected asset...";
                 StagedAsset staged = null;
-                string result;
+                string result = "Import did not complete.";
                 try
                 {
-                    staged = await AssetImportService.StageAsync(asset, variant, importToken);
+                    var progress = new Progress<BundleStageProgress>(value =>
+                    {
+                        if (this == null || ct.IsCancellationRequested || importToken.IsCancellationRequested || !ReferenceEquals(importCts, jobCts)) return;
+                        feedback.text = "Staging " + value.FileIndex + "/" + value.FileCount + ": " + value.RelativePath + " (" + value.BytesTransferred + " bytes)";
+                    });
+                    staged = await AssetImportService.StagePreparedAsync(job, importToken, progress);
                     importToken.ThrowIfCancellationRequested();
-                    string imported = AssetImportService.CompleteImport(staged);
-                    result = "Imported: " + imported;
+                    feedback.text = "Completing import (cannot cancel)...";
+                    cancel.SetEnabled(false);
+                    string imported = AssetImportService.CompleteImport(staged, importDestination, importRecordStore);
+                    result = "Imported " + job.Plan.Files.Count + " files: " + imported;
                     Selection.activeObject = AssetDatabase.LoadMainAssetAtPath(imported);
                     EditorGUIUtility.PingObject(Selection.activeObject);
                 }
@@ -363,9 +432,10 @@ namespace Example.AssetExplorer
                 catch (Exception ex) { result = "Import failed: " + ex.Message; }
                 finally
                 {
-                    staged?.Dispose();
-                    importCts.Dispose();
-                    importCts = null;
+                    try { staged?.Dispose(); }
+                    catch (Exception cleanup) { result += " Staging cleanup: " + cleanup.Message; }
+                    jobCts.Dispose();
+                    if (ReferenceEquals(importCts, jobCts)) importCts = null;
                 }
                 if (ct.IsCancellationRequested) return;
                 UpdateControls();
@@ -374,12 +444,13 @@ namespace Example.AssetExplorer
                 statusLabel.text = result;
             }
 
-            choices.RegisterValueChangedCallback(_ => UpdateControls());
+            choices.RegisterValueChangedCallback(change => { if (!populating) _ = PrepareChosenAsync(); });
             import.clicked += () => { _ = ImportAsync(); };
             refresh.clicked += () => { _ = LoadVariantsAsync(); };
             cancel.clicked += () => { importCts?.Cancel(); cancel.SetEnabled(false); };
             group.Add(choices);
-            group.Add(new Label("Destination: Assets/ImportedCatalog (unique filename)"));
+            group.Add(fileSet);
+            group.Add(new Label("Destination: " + importDestination + " (unique output)"));
             group.Add(import);
             group.Add(cancel);
             group.Add(refresh);

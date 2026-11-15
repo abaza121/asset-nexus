@@ -31,6 +31,14 @@ namespace Example.AssetExplorer.Tests
         }
 
         public void Add(string path, string body) { Raw(path, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + Encoding.UTF8.GetByteCount(body) + "\r\n\r\n" + body); }
+        public void AddBytes(string path, byte[] body)
+        {
+            responses[path] = async stream =>
+            {
+                await Send(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n").ConfigureAwait(false);
+                await stream.WriteAsync(body, 0, body.Length).ConfigureAwait(false);
+            };
+        }
         public void Redirect(string path, string destination) { Raw(path, "HTTP/1.1 302 Found\r\nConnection: close\r\nContent-Length: 0\r\nLocation: " + destination + "\r\n\r\n"); }
         private static Task Send(NetworkStream stream, string text)
         {

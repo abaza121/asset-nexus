@@ -65,8 +65,13 @@ namespace Example.AssetExplorer
 
         public async Task<IReadOnlyList<AssetVariant>> GetVariantsAsync(string id, CancellationToken ct)
         {
-            var tree = JToken.Parse(await CatalogClient.GetJsonAsync(
+            return ParseVariants(await CatalogClient.GetJsonAsync(
                 "https://api.polyhaven.com/files/" + Uri.EscapeDataString(id), ct).ConfigureAwait(false));
+        }
+
+        internal static List<AssetVariant> ParseVariants(string json)
+        {
+            var tree = JToken.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             var result = new List<AssetVariant>();
             Traverse(tree, new List<string>(), result);
             return result;
@@ -75,20 +80,34 @@ namespace Example.AssetExplorer
         private static void Traverse(JToken token, List<string> keys, List<AssetVariant> output)
         {
             if (!(token is JObject obj)) return;
-            if (obj["url"]?.Type == JTokenType.String)
+            if (obj.Property("url") != null)
             {
-                var url = (string)obj["url"];
-                var path = new Uri(url).AbsolutePath;
-                string extension = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-                output.Add(new AssetVariant
+                var variant = new AssetVariant
                 {
                     Id = string.Join("/", keys),
-                    Format = extension,
-                    DownloadUrl = url,
-                    SizeBytes = (long?)obj["size"],
-                    HasDependencies = (obj["include"] is JArray inc && inc.Count > 0) ||
-                                      (obj["include"] is JObject deps && deps.Count > 0)
-                });
+                    HasDependencies = obj.Property("include") != null
+                };
+                try
+                {
+                    string url = obj["url"]?.Type == JTokenType.String ? (string)obj["url"] : "";
+                    var primary = DependencyMetadata.ReadFile(obj, DependencyMetadata.DefaultPath(url), value => value, "size");
+                    DependencyMetadata.SetPrimary(variant, primary);
+                    variant.Format = System.IO.Path.GetExtension(primary.RelativePath).TrimStart('.').ToLowerInvariant();
+                    if (obj.Property("include") != null)
+                    {
+                        if (!(obj["include"] is JObject include)) throw new FormatException("Poly Haven include must be a relative-path file object.");
+                        variant.HasDependencies = include.Count > 0;
+                        foreach (var companion in include.Properties())
+                        {
+                            if (!(companion.Value is JObject file)) throw new FormatException("Malformed include file: " + companion.Name);
+                            variant.Dependencies.Add(DependencyMetadata.ReadFile(file, companion.Name, value => value, "size"));
+                        }
+                    }
+                    ImportPlan.Create(variant);
+                }
+                catch (Exception error) when (error is ArgumentException || error is FormatException || error is InvalidOperationException || error is OverflowException)
+                { variant.DependencyError = "Unresolved Poly Haven variant: " + error.Message; }
+                output.Add(variant);
                 return;
             }
             foreach (var property in obj.Properties())

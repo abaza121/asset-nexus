@@ -35,7 +35,7 @@ namespace Example.AssetExplorer
                 using (var input = new MemoryStream(original))
                 using (var reader = new StreamReader(input, new UTF8Encoding(false, true), true))
                 {
-                    var token = JToken.Parse(reader.ReadToEnd());
+                    var token = JToken.Parse(reader.ReadToEnd(), new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
                     if (!(token is JArray array) || array.Any(record => !(record is JObject))) throw new InvalidDataException("Provenance must be an array of record objects.");
                     return array;
                 }
