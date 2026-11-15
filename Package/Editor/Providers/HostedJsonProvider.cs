@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
+
+namespace Example.AssetExplorer
+{
+    // One manifest URL = one provider. Supports multiple independent hosted catalogs.
+    public sealed class HostedJsonProvider : IAssetCatalogProvider
+    {
+        private readonly string manifestUrl;
+        private List<CatalogAsset> cached;
+        private DateTime nextFetchUtc;
+        public string Id { get; }
+        public string DisplayName { get; private set; }
+
+        public HostedJsonProvider(string manifestUrl)
+        {
+            CatalogClient.ValidateUrl(manifestUrl);
+            this.manifestUrl = manifestUrl;
+            using (var sha = SHA256.Create())
+                Id = "hosted-" + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(manifestUrl)))
+                    .Replace("-", "").Substring(0, 12).ToLowerInvariant();
+            DisplayName = "Hosted: " + new Uri(manifestUrl).Host;
+        }
+
+        private async Task<List<CatalogAsset>> LoadAsync(CancellationToken ct)
+        {
+            if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
+            var root = JObject.Parse(await CatalogClient.GetJsonAsync(manifestUrl, ct).ConfigureAwait(false));
+            var entries = root["assets"] as JArray
+                ?? throw new FormatException("Hosted catalog must have an assets array.");
+            DisplayName = (string)root["name"] ?? DisplayName;
+            var items = new List<CatalogAsset>();
+            foreach (JObject entry in entries.OfType<JObject>())
+            {
+                string assetId = (string)entry["id"];
+                if (string.IsNullOrWhiteSpace(assetId) || assetId.Contains(":")) continue;
+                var asset = new CatalogAsset
+                {
+                    ProviderId = Id,
+                    AssetId = assetId,
+                    Name = (string)entry["name"] ?? assetId,
+                    Description = (string)entry["description"] ?? "",
+                    AssetType = (string)entry["type"] ?? "unknown",
+                    LicenseId = (string)entry["license"] ?? "unknown",
+                    SourceUrl = Resolve((string)entry["sourceUrl"]),
+                    ThumbnailUrl = Resolve((string)entry["thumbnail"]),
+                    Tags = (entry["tags"] as JArray)?.Values<string>().ToList() ?? new List<string>()
+                };
+                if (entry["metadata"] is JObject metadata)
+                    foreach (var prop in metadata.Properties())
+                        asset.Metadata[prop.Name] = prop.Value.ToString();
+                if (entry["downloads"] is JArray downloads)
+                    foreach (JObject download in downloads.OfType<JObject>())
+                    {
+                        var url = Resolve((string)download["url"]);
+                        if (string.IsNullOrWhiteSpace(url)) continue;
+                        asset.Variants.Add(new AssetVariant
+                        {
+                            Id = (string)download["id"] ?? (string)download["format"] ?? "original",
+                            Format = (string)download["format"] ?? "",
+                            DownloadUrl = url,
+                            SizeBytes = (long?)download["sizeBytes"],
+                            HasDependencies = (download["dependencies"] as JArray)?.Count > 0
+                        });
+                    }
+                items.Add(asset);
+            }
+            cached = items;
+            nextFetchUtc = DateTime.UtcNow.AddMinutes(5);
+            return items;
+        }
+
+        private string Resolve(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return "";
+            var resolved = new Uri(new Uri(manifestUrl), url).AbsoluteUri;
+            CatalogClient.ValidateUrl(resolved);
+            return resolved;
+        }
+
+        public async Task<IReadOnlyList<CatalogAsset>> SearchAsync(AssetSearchQuery query, CancellationToken ct)
+        {
+            var items = await LoadAsync(ct).ConfigureAwait(false);
+            return items.Where(a => string.IsNullOrWhiteSpace(query.Text) ||
+                        (a.Name + " " + a.Description + " " + string.Join(" ", a.Tags))
+                        .IndexOf(query.Text, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Take(Math.Max(1, query.Limit)).ToList();
+        }
+
+        public async Task<CatalogAsset> GetAssetAsync(string id, CancellationToken ct)
+            => (await LoadAsync(ct).ConfigureAwait(false)).FirstOrDefault(x => x.AssetId == id)
+                ?? throw new KeyNotFoundException("Hosted asset not found: " + id);
+
+        public async Task<IReadOnlyList<AssetVariant>> GetVariantsAsync(string id, CancellationToken ct)
+            => (await GetAssetAsync(id, ct).ConfigureAwait(false)).Variants;
+    }
+}

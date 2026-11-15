@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "name": "My Studio Demo Catalog",
+  "catalogId": "my-studio-demo",
+  "assets": [
+    {
+      "id": "demo-crate-01",
+      "name": "Demo Crate",
+      "description": "A simple six-sided cube OBJ for verifying the hosted provider and import flow.",
+      "type": "model",
+      "license": "CC0-1.0",
+      "tags": [
+        "crate",
+        "blockout",
+        "demo"
+      ],
+      "thumbnail": "previews/demo_crate.png",
+      "sourceUrl": "https://example.com/assets/demo-crate-01",
+      "metadata": {
+        "triangles": "12",
+        "textureResolution": "none"
+      },
+      "downloads": [
+        {
+          "id": "obj-original",
+          "format": "obj",
+          "url": "files/demo_crate.obj",
+          "sizeBytes": 245
+        }
+      ]
+    }
+  ]
+}

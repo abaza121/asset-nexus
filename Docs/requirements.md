@@ -1,0 +1,83 @@
+# Asset Nexus requirements
+
+Baseline: 2026-11-14. Read alongside [Current state](CurrentState.md). Asset Nexus is a provisional name; all targets below are proposed unless explicitly marked confirmed.
+
+## Confirmed brief
+
+The original brief requested a **Unity asset explorer for assets from different providers**, documentation based on the **current folder structure and implementation**, and an **AGENTS.md**. That baseline session authorized documentation only. A subsequent 2026-11-14 request explicitly authorizes implementation of **importing the selected asset into the Unity project**.
+
+For the selected-asset import slice, the window must expose an import action before annotation controls, discover missing variants automatically, show the selected variant and destination, explain blocked imports, and report success/failure. Repeated imports must use unique paths with provenance. Staging supports cancellation and must not complete an import or update stale controls after selection changes or window closure. Existing single-file policy and remote-import opt-in remain in force. See the [implementation record](log-2026-11-14-selected-asset-import.md) for execution evidence and remaining limits.
+
+## Goals and audiences
+
+Subsequent server/admin scope: the user requested automatic local-folder discovery through a Rust server, loopback-only hosting, asset administration and AI screenshot-based suggestions reviewed before publication. On 2026-11-15 the user approved the [module map and React frontend stack](../CAPABILITY-MAP.md). That map indexes proposed detailed contracts; it extends the earlier no-required-backend baseline with an optional local service and does not replace Unity project-local curation.
+
+Help Unity developers and technical artists find, inspect, shortlist, and deliberately import suitable assets without losing their source identity. Secondary audiences are studio catalog maintainers and developers using the optional agent/CLI interface. These audiences and import/curation priorities are inferred from the existing code and plans; no user interviews have been conducted.
+
+Success means a contributor can reproduce the package setup, find the same item across inspection and annotation, understand missing metadata and import limits, and trace an imported file back to its source.
+
+## User journeys
+
+1. **Discover:** open `Window > Asset Explorer`, choose all or one configured provider, search, and distinguish an empty result from a failed provider.
+2. **Evaluate:** select an item, inspect identity/license/source, see a preview where available, and load variants without downloading the asset file.
+3. **Curate:** explicitly save favorite/tags/status/custom metadata, add a comment or collection, and recover the annotation after reopening Unity. Current collection filters cover fetched results only.
+4. **Import:** inspect a specific variant, authorize its import, stage an allowed single file, create a unique Unity asset, and record provenance.
+5. **Maintain a hosted catalog:** publish the existing sample layout, configure the manifest URL, and keep IDs stable when metadata changes.
+6. **Automate optionally:** discover CLI commands, search/inspect JSON, and import only within explicit user authorization. CLI availability is not required for the normal window.
+
+## Functional requirements and acceptance criteria
+
+| ID | Requirement | Observed source baseline | Proposed measurable acceptance |
+|---|---|---|---|
+| FR-01 | Search multiple providers | Local, Poly Haven, multiple hosted instances; sequential queries | One fixture from each source is discoverable; two hosted catalogs with the same asset ID remain distinct |
+| FR-02 | Inspect metadata honestly | DTO has source/license/type/tags/variants; UI shows a subset | UI and CLI preserve missing values as unknown; source, identity, and chosen variant are inspectable |
+| FR-03 | Preview without asset import | Selected-item Unity preview or image decode | A supported image previews; absent/bad previews leave selection usable; no full asset is imported |
+| FR-04 | Persist curation separately | JSON annotations and collections keyed by GlobalId | Favorite, tags, review state, comment, metadata, and collection membership survive an Editor restart |
+| FR-05 | Configure providers | One local root, multiple hosted URLs, remote-import toggle | Defaults use project Assets; two valid hosted URLs coexist; invalid configuration produces a recoverable error |
+| FR-06 | Bound explicit imports | Allowlist, dependency flag, remote gate, staging | Remote-disabled import fails; archives/scripts/dependency-marked variants are rejected before final copy |
+| FR-07 | Avoid overwrite and retain provenance | Unique asset paths; append JSON record after import | Import sample twice into different paths; each record includes global/variant ID, source, license, SHA-256, path, UTC time |
+| FR-08 | Report provider failure independently | ProviderErrors map returned and shown | One failing provider does not erase successful results, and is identified by ID |
+| FR-09 | Keep CLI optional and consistent | Sample calls shared services | Base package compiles without Pipeline; imported sample compiles against workbench Pipeline and returns parseable JSON |
+| FR-10 | Make curation scope clear | Filters applied after capped fetch | Favorites/collection UI says it filters fetched results; no claim of complete-library results without an index |
+
+FR-01 is directly aligned with the confirmed product intent. FR-02 through FR-10 are inferred from the starter and retained as the working MVP scope. Acceptance remains pending execution, including features already present in source.
+
+## Non-functional requirements
+
+| ID | Proposed target | Acceptance / limit |
+|---|---|---|
+| NFR-01 | Editor-only distribution | Package assembly includes Editor only; no runtime dependency on explorer types |
+| NFR-02 | Reproducible compatibility | Verify 6000.6.0f1 workbench first; separately test 6000.0 before advertising the manifest's minimum |
+| NFR-03 | Bounded network use | Preserve 5 MiB JSON, 2 MiB thumbnails, 150 MiB remote asset limits, counted during streaming; reject redirects and URL credentials |
+| NFR-04 | Responsive interaction | Proposed benchmark: warm local search of 10,000 supported files, 250-result cap, p95 under 1 second; cancellation visible within 500 ms; measure on recorded hardware over 20 runs |
+| NFR-05 | Recoverable persistence | Proposed: interrupted/malformed writes preserve a recoverable previous document; failure is visible; no silent loss of curated data |
+| NFR-06 | Accessible dense UI | Keyboard access to core workflow, visible focus, text status alongside color; normal text contrast at least 4.5:1 in each supported theme |
+| NFR-07 | Honest diagnostics and privacy | No analytics/upload pipeline in MVP; redact private paths and URL secrets from future shared logs; show provider-specific failures |
+
+NFR-04, NFR-05, and NFR-06 are design goals, not achieved benchmarks. Local hashing/copy and scan currently run synchronously in important paths. Network byte limits do not bound decoded image dimensions or local source size.
+
+## Constraints and assumptions
+
+- Preserve the UPM package/workbench separation and the existing C# namespace/package identifiers until a deliberate migration.
+- The package declares Unity `6000.0`, Newtonsoft `3.2.1`; the workbench records Unity `6000.6.0f1`, Pipeline `1.0.0`, Test Framework `1.8.0`, and resolves Newtonsoft `3.2.2`. Compatibility is unverified.
+- Assume single-user, single-writer project-local curation; public unauthenticated remote catalogs; no required backend, account, database, or paid service.
+- Treat license metadata as provider-supplied evidence. Unknown is not permission; annotation status `approved` is a user workflow value, not license validation.
+- Local IDs depend on absolute path; hosted provider IDs depend on exact manifest URL. Both constrain portability and future migration.
+- No Git repository was detected at the workspace root. Do not infer history, branch policy, or a clean working tree.
+
+## Out of scope for this MVP
+
+Cloud/team sync, authenticated providers, scraping the Unity Asset Store, arbitrary executable provider plugins, ZIP/Unity package extraction, code imports, dependency-aware model/material assembly, semantic/embedding search, and a standalone web or runtime player app. The optional CLI is a sample, not an unattended import service. Additional providers require a concrete API and use-rights review first.
+
+## Risks and decisions still open
+
+| Risk | Response / decision |
+|---|---|
+| Package newly wired by machine-specific path; no verified compilation or test suite | First delivery gate: verify installation/compile, then establish EditMode fixtures |
+| Data loss or orphaned annotations | Recovery tests, schema/migration plan, stable identity research before shared storage |
+| Catalog failure mistaken for zero matches | Preserve provider diagnostics and test partial failures |
+| Untrusted URLs/media and incomplete dependencies | Retain conservative import policy; strengthen validation before broad distribution |
+| Feature growth obscures core explorer | Prove current three-provider journey before adding provider count or AI ranking |
+| Unvalidated product priorities | Confirm public name, next provider, target Unity/OS matrix, distribution and code license when planning implementation |
+
+See [Delivery plan](DeliveryPlan.md) for ordered work and [Testing](Testing.md) for acceptance execution.

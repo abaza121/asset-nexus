@@ -1,0 +1,361 @@
+# Dependency-aware import tasks
+
+Source: [V1 delta spec](../SPEC-dependency-aware-imports.md). Design/order: [plan.md](plan.md).
+
+Status: all implementation work is pending. No code or runtime verification is completed by this planning turn. The task list target is this file; no external tracker was designated.
+
+For each task, **C** means the compile sequence in the plan. After every listed async test command, poll `unity command test status --format json` to a nonzero completed result. Test fixture names below are planned names, not tests that already exist. Run commands from `NexusWorkbench/`. Intentional file counts exclude Editor-generated metadata, which must still be retained/reported.
+
+## Task T01: Prove native material binding
+
+- [ ] Complete T01.
+
+Partial evidence (2026-11-15): `unity command script run --file ../TestResults/ProbeMaterialBinding.cs --entry ProbeMaterialBinding.Run --format json` returned an OBJ renderer material using `Universal Render Pipeline/Lit` and the bundle's `diffuse.png`, with a same-named texture in an unrelated sibling directory. Unity 6000.6.0f1, URP 17.6.0, Pipeline 1.0.0; importer reported `ImportViaMaterialDescription` and `InPrefab`. The owned Assets probe directory was absent after cleanup. `unity command console status --format json` reported zero current errors and four warnings. Probe source: [ProbeMaterialBinding.cs](../TestResults/ProbeMaterialBinding.cs). No EditMode tests were run.
+
+Additional partial evidence: generated the self-authored FBX using `& 'C:\Program Files\Blender Foundation\Blender 5.0\blender.exe' --background --factory-startup --python 'C:\Unity Projects\asset-nexus\TestResults\GenerateBindingFbx.py'` (exit 0). Re-running the probe returned FBX `ImportViaMaterialDescription`, `Universal Render Pipeline/Lit`, and the bundle `diffuse.png` with the sibling same-name texture present. See [fixture notes](../TestResults/fixtures/README.md). A rendered surface and robust isolation across import order/bundles remain unverified; T01 remains open.
+
+Further probe run: the same command imported a second OBJ and FBX bundle with a different same-named texture, then force-reimported the first bundle. Both model types in both bundles referenced their own `diffuse.png`. An attempted `AssetPreview.GetAssetPreview` returned null and produced no image, so visual rendering remains unverified. This does not establish isolation for every import order or path layout. T01 remains open.
+
+Fresh pre-implementation baseline: `unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json`, followed by `unity command test status --format json`, completed with 14 passed, 0 failed, 0 skipped and 0 inconclusive. This is not final feature acceptance.
+
+**Description:** Build an isolated, reviewable native-import probe for a self-authored OBJ/MTL/texture set and a minimal FBX with a texture reference. Establish a feasible bundle-local configuration in the current URP host before implementing publication.
+
+**Acceptance criteria:**
+- [ ] Both models reference the intended imported diffuse texture with a supported basic material; an unrelated same-basename texture cannot be selected.
+- [ ] Record exact importer settings, Unity/pipeline versions and the visual result; if the spec cannot be met, retain the failure and resolve scope before continuing to T07.
+- [ ] Fixtures have authorship/provenance notes and owned disposable outputs are cleaned without touching project curation.
+
+**Verification:** Read installed Pipeline script documentation, run `unity command script run --file ../TestResults/ProbeMaterialBinding.cs --entry ProbeMaterialBinding.Run --format json`, inspect Renderer/material/texture references and the rendered basic surface, then inspect `unity command console status --format json`. Do not replace existing tests or claim a successful check merely because file import returned.
+
+**Dependencies:** None.
+
+**Files likely touched:** `TestResults/ProbeMaterialBinding.cs`; `TestResults/fixtures/basic-textured.fbx`; `TestResults/fixtures/README.md` (OBJ/MTL/PNG generated into disposable storage by the helper).
+
+**Estimated scope:** Medium, 3 authored files.
+
+## Task T02: Define explicit plans and file-path policy
+
+- [ ] Complete T02.
+
+Partial evidence (2026-11-15): Added additive file metadata and an unexposed immutable plan/path-policy foundation. The initial test-first compile failed on the missing contract types; after implementation `unity command script recompile` / `recompile_status` reported completed with no errors (the status also retained `compilationFailed: true` from the earlier failure). `unity command test run --mode editor --filter ImportPlanTests --async-tests true --format json`, followed by `unity command test status --format json`, completed 11 passed, 0 failed, 0 skipped, 0 inconclusive. This is partial coverage only: serialization, exhaustive path aliases, source/type policy and exact limits still require tests and review before T02 can be marked complete. Existing user-facing dependency rejection remains in place.
+
+Follow-up: an identical primary/companion collision test failed (1/1 as expected), then passed after the collision fix. Fresh compile completed without errors and `compilationFailed: false`. Focused `ImportPlanTests`: 12 passed; `SelectedAssetImportTests`: 14 passed; both had 0 failed/skipped/inconclusive, using the async test command and status polling above. The plan remains unexposed and T02 remains incomplete.
+
+Further T02 work: tests first exposed the incorrect standalone aggregate cap and acceptance of image primaries with companions (19 passed, 2 failed); both were corrected. Additional reserved-device aliases initially failed 3 of 10 path cases and were corrected. Final `script recompile` / `recompile_status` completed with no errors; `test run --mode editor --filter ImportPlanTests --async-tests true` plus `test status` reported 24 passed, 0 failed/skipped/inconclusive. Before the last reserved-name fix, `SelectedAssetImportTests` reported 14 passed, 0 failed/skipped/inconclusive. T02 remains open pending full contract review and remaining coverage, including metadata round trips and source/path consistency.
+
+**Description:** Add compatible normalized file/dependency metadata and a frozen import plan. Centralize path, type, collision, count and declared-size validation; keep user-facing bundle imports blocked until the full journey is connected.
+
+**Acceptance criteria:**
+- [ ] Primary/dependency paths, source kind, optional size/checksum and unresolved reason survive normalization without changing existing identifiers/fields; duplicate identical files deduplicate and conflicting/case/file-directory paths fail.
+- [ ] Reject traversal, rooted/UNC/drive/ADS/reserved-name aliases and unsupported companion types; `.mtl` is permitted only as an OBJ sidecar. Assert 64 files/150 MiB bundle defaults and unchanged standalone policy.
+- [ ] The frozen plan cannot be enlarged by later DTO mutation; exactly one source location is required per member and an unresolved dependency flag still blocks import.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter ImportPlanTests --async-tests true --format json`; include serialization-compatibility and malicious-path cases.
+
+**Dependencies:** None; T01 is executed first to expose feasibility risk.
+
+**Files likely touched:** `Package/Editor/Core/Models.cs`; `Package/Editor/Import/ImportPlan.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Editor/Core/AssemblyInfo.cs` (only if internal test access is needed); `Package/Tests/Editor/ImportPlanTests.cs`.
+
+**Estimated scope:** Medium, at most 5 files.
+
+## Task T03: Resolve local OBJ references
+
+- [ ] Complete T03.
+
+**Description:** Follow explicit OBJ material libraries and their MTL texture directives with bounded, cancelable parsing, producing the shared plan without scanning neighboring folders.
+
+**Acceptance criteria:**
+- [ ] Resolve two MTLs, shared textures, quoted filenames, comments, slash styles and every specified directive/option arity; preserve relative layout and deduplicate repeated references.
+- [ ] Permit normalized MTL-relative `..` only inside the selected model directory; reject missing/escaping/absolute/URL/reparse references and unsupported or ambiguous syntax with the offending relative reference.
+- [ ] Enforce the 64 KiB line and 2 MiB MTL limits, honor cancellation while reading, and leave geometry-only OBJ eligible without inferring dependency completeness for other formats.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter ObjDependencyResolverTests --async-tests true --format json`; test source-containment and cancellation with disposable files, including a capable Windows reparse-point run.
+
+**Dependencies:** T02.
+
+**Files likely touched:** `Package/Editor/Import/ObjDependencyResolver.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Tests/Editor/ObjDependencyResolverTests.cs`.
+
+**Estimated scope:** Medium, 3 files.
+
+## Checkpoint A: Native feasibility and resolution contracts
+
+- [ ] T01–T03 acceptance/evidence is recorded; the native material route is viable or a narrow spec change has been agreed.
+- [ ] Production still compiles, existing standalone checks remain green, and unresolved bundles remain blocked.
+- [ ] Reviewed paths, parser subset, budgets and unresolved semantics match the spec; no incidental format or source-root expansion.
+
+## Task T04: Stage a bounded immutable bundle
+
+- [ ] Complete T04.
+
+**Description:** Snapshot local and remote plan members into a private owned staging directory, counting actual bytes and verifying integrity before any Assets mutation.
+
+**Acceptance criteria:**
+- [ ] Local sources are copied before hashing; every staged file records actual size/SHA-256 and supplied MD5 is verified. Read and HTTP cancellation remove owned staging while preserving originals.
+- [ ] Enforce both per-remote-file and aggregate budgets during actual transfers, including absent/lying lengths and partial writes; retain existing URL/no-redirect protections.
+- [ ] Reparse staged OBJ/MTL references against the frozen set; changed source references or undeclared remote companions fail without fetching or adding files. Staging does not call AssetDatabase or Unity settings off-thread.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter BundleStagingTests --async-tests true --format json`; use a controlled loopback server and actual counted streams for checksum, limit and cancellation cases.
+
+**Dependencies:** T02, T03.
+
+**Files likely touched:** `Package/Editor/Import/BundleStager.cs`; `Package/Editor/Core/CatalogClient.cs`; `Package/Tests/Editor/BundleStagingTests.cs`; `Package/Tests/Editor/LoopbackCatalogFixture.cs`; `Package/Tests/Editor/ImportFixtureFactory.cs`.
+
+**Estimated scope:** Medium, 5 files.
+
+## Task T05: Publish compatible provenance atomically
+
+- [ ] Complete T05.
+
+**Description:** Introduce the narrow provenance-store seam needed to preflight old data and append one bundle record without damaging earlier records.
+
+**Acceptance criteria:**
+- [ ] Preserve the existing array and primary record fields; add job/file details with source, imported/relative path, actual bytes and hashes while reading older records unchanged.
+- [ ] Corrupt existing data fails before any publication; temporary-write/replacement failures preserve prior bytes, and unsupported atomic replacement fails explicitly.
+- [ ] Tests use disposable store paths and narrow injected I/O failures; no failure test targets the workbench's real imports or annotations.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter ImportRecordStoreTests --async-tests true --format json`; verify byte-preserving failure behavior on the actual filesystem.
+
+**Dependencies:** T02.
+
+**Files likely touched:** `Package/Editor/Import/ImportRecordStore.cs`; `Package/Editor/Import/AssetImportService.cs` (additive record fields/store seam); `Package/Tests/Editor/ImportRecordStoreTests.cs`.
+
+**Estimated scope:** Medium, 3 files.
+
+## Task T06: Commit owned bundles with rollback
+
+- [ ] Complete T06.
+
+**Description:** Publish a fully staged set to a unique owned folder and coordinate import/provenance failure cleanup. Keep this helper internal to the tested path until review/binding/UI are connected.
+
+**Acceptance criteria:**
+- [ ] Preflight provenance and containment, reserve a unique destination and publish all relative files before importing the primary; repeat jobs cannot overwrite earlier outputs.
+- [ ] Injected copy/import/record-publication failures roll back unchanged job-owned outputs and generated metadata while retaining earlier records/assets.
+- [ ] Link swaps, unrelated file edits or cleanup I/O failures refuse unsafe deletion and report both the original failure and residual owned paths; receipts cover generated as well as copied outputs.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter BundleCommitTests --async-tests true --format json`; verify real filesystem/AssetDatabase outcomes and disposable provenance, not only mock call counts.
+
+**Dependencies:** T04, T05.
+
+**Files likely touched:** `Package/Editor/Import/BundleCommitter.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Editor/Import/ImportRecordStore.cs`; `Package/Tests/Editor/BundleCommitTests.cs`.
+
+**Estimated scope:** Medium, 4 files.
+
+## Checkpoint B: Staging and handled-failure recovery
+
+- [ ] T04–T06 tests prove snapshot integrity, counted-byte limits, prior-record preservation and job-owned rollback.
+- [ ] No bundle route is exposed before complete-set review and material verification; standalone behavior still compiles and passes relevant regression tests.
+- [ ] Unavailable filesystem/link tests and residual-cleanup limitations are recorded as gaps, not successes.
+
+## Task T07: Bind native materials within each bundle
+
+- [ ] Complete T07.
+
+**Description:** Implement the native importer configuration established by T01, apply it within bundle completion, and validate actual basic material/texture references before reporting success.
+
+**Acceptance criteria:**
+- [ ] OBJ and explicit FBX fixtures bind the correct imported diffuse texture; same-basename files in another bundle or project folder cannot be selected accidentally.
+- [ ] Companions import before the model; native settings/remaps/material operations stay on the main thread and generated assets enter the ownership receipt.
+- [ ] Ambiguous/unresolved binding fails through T06 rollback. The URP basic fixture renders without silently adding a PBR conversion package or accepting unsupported shaders.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter BundleMaterialBindingTests --async-tests true --format json`; inspect actual texture object paths and the basic rendered surface in the host.
+
+**Dependencies:** T01, T06.
+
+**Files likely touched:** `Package/Editor/Import/BundleMaterialBinder.cs`; `Package/Editor/Import/BundleCommitter.cs`; `Package/Tests/Editor/BundleMaterialBindingTests.cs`; `Package/Tests/Editor/ImportFixtureFactory.cs`; `Package/Tests/Editor/Fixtures/basic-textured.fbx` (reuse the self-authored fixture).
+
+**Estimated scope:** Medium, 5 files.
+
+## Task T08: Deliver the local selected-asset journey
+
+- [ ] Complete T08.
+
+**Description:** Connect prepare/review/stage/complete through the shared service and existing window so a selected local OBJ can be deliberately imported with its complete companion set.
+
+**Acceptance criteria:**
+- [ ] Selection asynchronously displays the resolved paths/count/known-or-unknown sizes before enabling import; one click authorizes the frozen set and reports staging progress, primary output and imported count.
+- [ ] Successful local import includes the expected material binding and one compatible per-file provenance record; repeat import uses another folder and keeps standalone path/signature behavior.
+- [ ] Selection/window cancellation prevents late completion; legacy/unprepared calls cannot silently expand a batch. Unresolved flags stay blocked and the existing rejection/lifetime tests retain their protection.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter LocalBundleWorkflowTests --async-tests true --format json` and `unity command test run --mode editor --filter SelectedAssetImportTests --async-tests true --format json` (poll each before starting the next). Manually search/select/import the local fixture twice and inspect the imported model and records.
+
+**Dependencies:** T03, T04, T05, T06, T07.
+
+**Files likely touched:** `Package/Editor/Import/AssetImportService.cs`; `Package/Editor/UI/AssetExplorerWindow.cs`; `Package/Tests/Editor/SelectedAssetImportTests.cs`; `Package/Tests/Editor/LocalBundleWorkflowTests.cs`.
+
+**Estimated scope:** Medium, 4 files.
+
+## Task T09: Normalize Poly Haven companion declarations
+
+- [ ] Complete T09.
+
+**Description:** Retain primary and include-file paths/URLs/sizes/MD5 values using the documented object contract, feeding the already tested shared plan.
+
+**Acceptance criteria:**
+- [ ] A controlled include fixture preserves all members and primary checksum/size without changing provider/asset/variant identity or doing Unity work in the adapter.
+- [ ] Malformed/unrecognized include shapes or entries preserve an unresolved reason for that variant; valid sibling variants remain inspectable.
+- [ ] Unsupported primary or companion formats remain blocked; omitted checksum/size stays unknown. No dependency metadata is inferred from live uptime.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter PolyHavenDependencyTests --async-tests true --format json`; use a small pure parse seam/controlled fixture so deterministic tests never require the public endpoint.
+
+**Dependencies:** T02; T08 precedes it in the default delivery order.
+
+**Files likely touched:** `Package/Editor/Providers/PolyHavenProvider.cs`; `Package/Tests/Editor/PolyHavenDependencyTests.cs`; `Package/Tests/Editor/Fixtures/polyhaven-includes.json`.
+
+**Estimated scope:** Medium, 3 files.
+
+## Checkpoint C: First full user journey
+
+- [ ] T07–T09 evidence includes local search → review → import → material binding → provenance, plus deterministic Poly Haven normalization.
+- [ ] Two local imports have distinct owned folders and correct texture references; no private fixture paths or user curation are published.
+- [ ] Native material and standalone compatibility issues are resolved before extending the hosted journey.
+
+## Task T10: Consume structured hosted dependencies
+
+- [ ] Complete T10.
+
+**Description:** Parse the additive primary `path` and structured `dependencies` contract, resolve URLs against the manifest, and reuse the shared import plan/staging/completion route.
+
+**Acceptance criteria:**
+- [ ] Hosted OBJ/MTL/texture data normalizes correct URLs/layout and optional checksums; old dependency-free catalog entries remain compatible.
+- [ ] Legacy strings, null/malformed declarations, duplicate collisions and partially valid dependency sets stay unresolved and blocked rather than becoming standalone.
+- [ ] A loopback-hosted fixture imports with verified binding and provenance; remote-disabled, redirect and missing-member cases fail without partial assets.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter HostedDependencyTests --async-tests true --format json`; exercise the real adapter through the controlled HTTP fixture and shared import service.
+
+**Dependencies:** T02, T04, T08.
+
+**Files likely touched:** `Package/Editor/Providers/HostedJsonProvider.cs`; `Package/Tests/Editor/HostedDependencyTests.cs`; `Package/Tests/Editor/LoopbackCatalogFixture.cs`; `Package/Tests/Editor/Fixtures/hosted-dependencies.json`.
+
+**Estimated scope:** Medium, 4 files.
+
+## Task T11: Verify feedback and remote lifetimes
+
+- [ ] Complete T11.
+
+**Description:** Complete the window behavior for both provider routes and stress operation lifetimes using delayed deterministic responses.
+
+**Acceptance criteria:**
+- [ ] Selection/variant refresh shows the exact frozen file set, unknown sizes and progress; remote model/material downloads begin only after the explicit import action.
+- [ ] Delayed lookup/download/local parsing followed by rapid reselection, close, refresh or cancellation cannot update stale controls, enlarge a job or complete an unauthorized import.
+- [ ] Keyboard activation/focus, blocked reasons, final primary selection and residual-cleanup errors remain usable in normal/narrow layouts and both themes.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter BundleWindowLifecycleTests --async-tests true --format json`; perform both theme/keyboard/selection journeys with the real window and record each outcome.
+
+**Dependencies:** T08, T09, T10.
+
+**Files likely touched:** `Package/Editor/UI/AssetExplorerWindow.cs`; `Package/Editor/Import/AssetImportService.cs`; `Package/Tests/Editor/BundleWindowLifecycleTests.cs`; `Package/Tests/Editor/LoopbackCatalogFixture.cs`.
+
+**Estimated scope:** Medium, 4 files.
+
+## Task T12: Close cross-source security and recovery cases
+
+- [ ] Complete T12.
+
+**Description:** Exercise combinations of the already implemented contracts across local and hosted inputs. This supplements the failure tests written with each earlier slice; it does not defer their first coverage until the end.
+
+**Acceptance criteria:**
+- [ ] Boundary cases cover exact count/aggregate/per-file/MTL/line limits, false/absent lengths, supplied checksum mismatch and path/link/case aliases with the same policy for both sources.
+- [ ] Corrupt prior records, late source mutation, copy/import/store failures and cleanup failures preserve unrelated files/records and never report a successful partial job.
+- [ ] A temporary review mutation of an import safety condition is caught by a focused test, then fully restored; standalone and base-assembly isolation checks remain green.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter DependencyImportSafetyTests --async-tests true --format json`; use real boundaries where possible. Rerun affected tests after any fix/restoration and record environment gaps explicitly.
+
+**Dependencies:** T06, T11.
+
+**Files likely touched:** `Package/Tests/Editor/DependencyImportSafetyTests.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Editor/Import/BundleStager.cs`; `Package/Editor/Import/BundleCommitter.cs`; `Package/Editor/Import/ImportRecordStore.cs` (only minimal fixes demonstrated by failures).
+
+**Estimated scope:** Medium, at most 5 files.
+
+## Checkpoint D: Both sources and failure behavior
+
+- [ ] T10–T12 prove hosted/provider normalization and the local/hosted user journeys with material and provenance evidence.
+- [ ] Aggregate limits, ownership-aware rollback, authorization and stale-callback cases pass; no new scripts/formats/services/whole-project texture searches were enabled.
+- [ ] All unresolved failures and missing platform/theme checks are identified before documentation can describe the feature as implemented.
+
+## Task T13: Add a hosted dependency example
+
+- [ ] Complete T13.
+
+**Description:** Supply a self-contained, self-authored example catalog with an OBJ material and texture, leaving the original standalone sample intact.
+
+**Acceptance criteria:**
+- [ ] Relative catalog URLs and bundle paths match the structured contract; the model references its MTL and that MTL references its texture.
+- [ ] Sample documentation explains serving/configuring the example, remote opt-in, unique output folders, supported material scope and per-file provenance without exposing private paths.
+- [ ] The sample imports twice through the actual hosted route with correct texture binding and no overwrite; fixture rights/authorship are documented.
+
+**Verification:** Validate JSON/paths, serve the directory through the controlled loopback fixture and run `unity command test run --mode editor --filter HostedDependencyTests --async-tests true --format json` if the sample changes its tested inputs; perform the sample window journey once on its final content.
+
+**Dependencies:** T10.
+
+**Files likely touched:** `Package/Samples~/HostedCatalog/Dependencies/catalog.json`; `Package/Samples~/HostedCatalog/Dependencies/README.md`; `Package/Samples~/HostedCatalog/Dependencies/crate.obj`; `Package/Samples~/HostedCatalog/Dependencies/materials/crate.mtl`; `Package/Samples~/HostedCatalog/Dependencies/textures/base_color.png`.
+
+**Estimated scope:** Medium, 5 files.
+
+## Task T14: Align current safety and usage documents
+
+- [ ] Complete T14.
+
+**Description:** Describe verified behavior and the intentional boundary change from blanket dependency rejection to supported resolved bundles.
+
+**Acceptance criteria:**
+- [ ] AGENTS, requirements and architecture agree on the new supported cases while preserving unresolved rejection, budgets, local-root limits, explicit authorization and curation separation.
+- [ ] Package instructions cover both sources, cancellation, materials, provenance and handled-failure limits; tests/documentation distinguish implemented outcomes from deferred PBR/crash/FBX inference work.
+- [ ] Existing optional CLI limitations remain honest; do not claim sample discovery/compilation or live provider compatibility without corresponding execution.
+
+**Verification:** Check relative links, identifiers, policy numbers and claims against final source/test evidence. Markdown-only edits do not trigger an extra Unity run.
+
+**Dependencies:** T12, T13.
+
+**Files likely touched:** `AGENTS.md`; `Docs/requirements.md`; `Docs/TechnicalArchitecture.md`; `Docs/Testing.md`; `Package/README.md`.
+
+**Estimated scope:** Medium, 5 files.
+
+## Task T15: Record evidence and mirrored plan notes
+
+- [ ] Complete T15.
+
+**Description:** Preserve the historical plans while adding aligned implementation-status notes and updating the current-state/delivery/session handoff with evidence actually obtained.
+
+**Acceptance criteria:**
+- [ ] Both historical implementation-plan copies stay identical; new status text links current behavior and does not turn old estimates into commitments.
+- [ ] Current state and delivery progress distinguish completed DI gates from remaining D2/D3/D4/D6/release work, with exact test/runtime counts and artifact locations.
+- [ ] The session record separates intentional edits, Editor/bootstrap side effects, fixture cleanup, unresolved limits and checks not run.
+
+**Verification:** Check Markdown links and claims; compare the two historical files' SHA-256 after any mirrored edit. Record missing runtime evidence explicitly rather than filling it with the old 14-test result.
+
+**Dependencies:** T14.
+
+**Files likely touched:** `Docs/AssetExplorerImplementationPlan.md`; `Package/Documentation~/ImplementationPlan.md`; `Docs/CurrentState.md`; `Docs/DeliveryPlan.md`; `Docs/log-2026-11-15-dependency-aware-imports.md`.
+
+**Estimated scope:** Medium, 5 files.
+
+## Checkpoint E: Documentation matches implementation
+
+- [ ] T13–T15 samples and usage instructions match the tested contract; mirrored historical notes match and links resolve.
+- [ ] Current policy, acceptance results, limits and optional CLI status are consistent; no release-readiness claim exceeds evidence.
+- [ ] Remaining feature acceptance work is listed for T16; no implementation task is checked complete on the basis of documentation alone.
+
+## Task T16: Run final feature acceptance
+
+- [ ] Complete T16.
+
+**Description:** Run final compilation, the complete authored assembly and the actual local/hosted window journeys on the final source, then publish a concise evidence-backed handoff.
+
+**Acceptance criteria:**
+- [ ] DI-01–DI-08 are mapped to passing evidence; the final authored suite has a nonzero count, zero failures and no unexplained skips, and current Console/compiler state is checked without clearing unrelated logs.
+- [ ] Local OBJ and hosted/Poly-style declared fixtures each demonstrate reviewed-set import, real material binding, distinct repeat folders, provenance and failure/cancellation cleanup. Record both themes, keyboard and narrow-layout/lifetime checks actually executed.
+- [ ] User settings/curation/unrelated assets are preserved, owned fixtures/windows are cleaned, auto-tick/Editor state is reported, and the spec is marked implemented only if its required work is satisfied.
+
+**Verification:** Run C, then `unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json`, poll status and inspect `unity command console status --format json`. Execute a reviewable smoke helper, inspect binding objects/screenshots/records, validate changed Markdown links and record exact versions/results. Live Poly Haven is optional additional evidence; minimum-version and optional CLI discovery remain separate gates.
+
+**Dependencies:** T01–T15.
+
+**Files likely touched:** `TestResults/DependencyImportSmoke.cs`; `TestResults/dependency-import-results.json`; `Docs/log-2026-11-15-dependency-aware-imports.md`; `SPEC-dependency-aware-imports.md`; this task list (status/evidence links only). Other screenshots/logs are generated verification artifacts, not source fixes.
+
+**Estimated scope:** Medium, at most 5 intentionally edited files.
+
+## Final checkpoint
+
+- [ ] Every task is complete with evidence, or an explicitly reviewed scope change accounts for it; no unmet safety/material requirement is silently dropped.
+- [ ] Final integration, compatibility, docs, owned rollback and runtime verification satisfy the feature's completion standard.
+- [ ] Present changes, actual counts/results, limits and artifact links for user review. No merge/deployment or unrelated work is included.

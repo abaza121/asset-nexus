@@ -1,0 +1,67 @@
+# Asset Nexus documentation
+
+Asset Nexus is the provisional working name for a Unity Editor asset explorer spanning local folders, Poly Haven, and configurable hosted JSON catalogs. The existing package still uses **Asset Explorer MVP**, `com.example.asset-explorer`, and `Example.AssetExplorer`; this documentation does not rename those identifiers.
+
+Baseline inspected: **2026-11-14**. Source has been inspected; Unity compilation, provider availability, and end-to-end behavior have not been verified in this session.
+
+## Where to begin
+
+Read [Current state](CurrentState.md), then [Requirements](requirements.md), then [Technical architecture](TechnicalArchitecture.md). For development, follow [Delivery plan](DeliveryPlan.md), [Testing](Testing.md), and the root [AGENTS.md](../AGENTS.md). The package became connected to the workbench during this documentation pass; the first remaining implementation task is establishing a verified compilation baseline.
+
+## Foundation sequence
+
+| Order | Artifact | Purpose |
+|---|---|---|
+| 1 | This index | Entry point and document authority |
+| 2 | [Requirements](requirements.md) | Confirmed intent, inferred scope, acceptance criteria |
+| 3 | [SWOT](SWOT.md) | Strategic choices and risks derived from scope |
+| 4 | [Mission and vision](MissionVision.md) | Product promise and decision principles |
+| 5 | [Visual identity](VisualIdentity.md) | Proposed experience and accessible visual direction |
+| 6 | [Brand prompts](BrandPrompt.md) | Candidate names, provisional selection, generation briefs |
+| 7 | [Technical architecture](TechnicalArchitecture.md) | Existing components, boundaries, and target hardening |
+| 8 | Research below | Evidence behind unresolved technical choices |
+| 9 | [Session record](log-2026-11-14-09-26-36.md) | Brief, assumptions, decisions, artifacts, verification |
+
+## Focused research
+
+1. [Unity packaging and compatibility](Research-01-UnityPackaging.md)
+2. [Provider integration and licensing evidence](Research-02-ProvidersAndLicensing.md)
+3. [Hosted catalogs and import trust boundaries](Research-03-HostedCatalogSecurity.md)
+4. [Explorer UX and performance](Research-04-ExplorerUXAndPerformance.md)
+5. [Identity, persistence, and recovery](Research-05-IdentityAndPersistence.md)
+6. [Unity CLI integration and verification](Research-06-UnityCLI.md)
+
+Research records access dates, links primary sources near claims, and separates evidence from recommendations. It is a focused engineering review, not a market survey or a compatibility certification.
+
+## Existing documents and authority
+
+The pre-existing [workspace implementation plan](AssetExplorerImplementationPlan.md), [package implementation plan](../Package/Documentation~/ImplementationPlan.md), and [package README](../Package/README.md) are preserved. The two implementation plans were byte-identical at inspection. Their original estimates and claims of implementation describe the starter, not completed acceptance tests.
+
+Use actual code and manifests for current behavior, this foundation for proposed product direction, and the old plans for historical detail. In particular, do not interpret old references to a future collection sidebar as absence of the current favorites/collection dropdown. The package README's ZIP extraction instructions are superseded for this workspace by the root [quick start](../README.md). Update mirrored package documentation together when later behavior changes warrant it.
+
+## Status conventions
+
+- **Confirmed:** directly requested by the user.
+- **Observed:** found in local source or configuration; runtime success is not implied.
+- **Proposed:** a working decision or future acceptance target awaiting product validation.
+- **Unverified:** requires execution, measurement, legal/name review, or user confirmation.
+
+This session creates documentation only. The public name, distribution/license policy, priority of additional providers, and supported Unity version matrix remain open decisions.
+
+The proposed architecture retention decision is recorded in [ADR 0001](decisions/0001-editor-package-and-project-local-data.md); it preserves the observed baseline while making its trade-offs explicit.
+
+## Selected-asset import follow-up
+
+The user authorized implementation of importing a selected asset. The [import session record](log-2026-11-14-selected-asset-import.md) records the UI/service changes, authored EditMode tests, Unity execution evidence, local smoke check and remaining limitations. Baseline source-only claims above refer to the original documentation session.
+
+## Dependency-aware import follow-up
+
+The user confirmed declared provider dependencies **and** local OBJ/MTL/texture discovery for V1. The [dependency import delta](../SPEC-dependency-aware-imports.md), [implementation plan](../tasks/plan.md) and [task list](../tasks/todo.md) are ready for review; the [session record](log-2026-11-15-dependency-aware-imports.md) distinguishes the confirmed scope, proposed safety/material contracts and unexecuted validation. No dependency-import code is implemented by these planning artifacts.
+
+## Rust provider follow-up
+
+Planning was subsequently requested, and the user selected a separate destination to preserve the occupied dependency-import task files. The [Rust/admin implementation plan](../tasks/rust-admin/plan.md) and [39-task checklist](../tasks/rust-admin/todo.md) cover this initiative; the [planning record](log-2026-11-15-rust-admin-planning.md) records destination authorization and checks. Implementation has not started.
+
+The user subsequently requested an optional Rust provider server and confirmed automatic folder scanning with loopback-only access. The [V1 delta specification](../SPEC-rust-provider-server.md) is proposed for review; it reuses the existing hosted JSON client boundary. See the [follow-up session record](log-2026-11-14-rust-provider.md) for inspection evidence and limitations. No server implementation or successful runtime check is implied by this proposal.
+
+The scope subsequently expanded to an asset admin panel and AI screenshot-based annotation, with human review of suggestions before publication. The user approved the [capability map](../CAPABILITY-MAP.md) and React stack on 2026-11-15. The map now indexes six proposed module specifications covering library, captures, annotations, export, administration and agent access. See [frontend research](Research-07-AdminFrontend.md) for sources and the [specification session](log-2026-11-15-rust-admin-specifications.md) for approval status and checks. Detailed contracts await review; no Rust/admin implementation is implied.

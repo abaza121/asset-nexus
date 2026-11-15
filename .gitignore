@@ -1,0 +1,42 @@
+# Unity-generated host data and per-user settings
+/NexusWorkbench/Library/
+/NexusWorkbench/Temp/
+/NexusWorkbench/Obj/
+/NexusWorkbench/Build/
+/NexusWorkbench/Builds/
+/NexusWorkbench/Logs/
+/NexusWorkbench/UserSettings/
+/NexusWorkbench/MemoryCaptures/
+/NexusWorkbench/Recordings/
+/NexusWorkbench/.vs/
+/NexusWorkbench/.vscode/
+
+# Local catalog configuration, annotations, and import provenance
+/NexusWorkbench/ProjectSettings/AssetExplorerSettings.asset
+/NexusWorkbench/ProjectSettings/AssetExplorer/
+
+# Generated IDE and Unity project files
+/NexusWorkbench/*.csproj
+/NexusWorkbench/*.sln
+/NexusWorkbench/*.slnx
+/NexusWorkbench/*.user
+/NexusWorkbench/*.userprefs
+/NexusWorkbench/*.pidb
+/NexusWorkbench/*.booproj
+/NexusWorkbench/*.svd
+/NexusWorkbench/*.pdb
+/NexusWorkbench/*.mdb
+/NexusWorkbench/*.opendb
+/NexusWorkbench/*.VC.db
+
+# Rust build artifacts (including nested Cargo projects)
+/Server/target/
+/Server/**/target/
+
+# Test run artifacts
+/TestResults/
+
+# Operating system artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini

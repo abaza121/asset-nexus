@@ -1,0 +1,118 @@
+# Asset Nexus technical architecture
+
+Baseline: 2026-11-14. Inputs: [Requirements](requirements.md), [current state](CurrentState.md), and the existing implementation plans. Statements labelled target are proposed work; the source baseline is not runtime-certified.
+
+Selected-asset import update: the window places variant/import controls before annotations and loads missing variants on selection. A details lifetime token cancels variant lookup, preview and staging when details are rebuilt or the window closes; an additional linked token implements **Cancel import**. Hashing runs on a worker with cancellation checks. Staged temporary files are disposable and released on canceled/failed jobs, including destination validation failures. Final copy/import/provenance remains synchronous on the Editor main thread, with unique paths and the existing single-file/remote policy. See the [implementation record](log-2026-11-14-selected-asset-import.md).
+
+## System boundary and technology
+
+The product is an **Editor-only UPM package** in `Package/`. `NexusWorkbench/` is the Unity host for development and verification. External boundaries are the local filesystem, public provider HTTP services, static catalogs, and Unity's AssetDatabase. There is no required application server, cloud storage, account system, telemetry backend, or standalone player.
+
+Keep C#, UI Toolkit, `HttpClient`, Newtonsoft JSON, and project-local JSON for this scope. These choices already exist and keep setup small. SQLite, parallel catalog aggregation, authenticated adapters, and a persistent index are future options requiring measured need and migration design.
+
+The manifest declares Unity 6000.0 and Newtonsoft 3.2.1. The workbench records Unity 6000.6.0f1, Pipeline 1.0.0, Test Framework 1.8.0, and resolves Newtonsoft 3.2.2. Its explorer dependency was added by concurrent workspace activity using an absolute local path. Validate the current host first, then a clean minimum-version project; do not infer backward compatibility. See [packaging research](Research-01-UnityPackaging.md).
+
+## Components and ownership
+
+| Component / source | Responsibility | Boundary |
+|---|---|---|
+| [Models](../Package/Editor/Core/Models.cs) | Normalized asset, variant, query, annotation, collection DTOs and provider interface | No provider-specific payload in UI contracts |
+| [CatalogService](../Package/Editor/Core/CatalogService.cs) | Construct registry, search, inspect, report provider errors | Calls providers sequentially; no AssetDatabase use |
+| [CatalogClient](../Package/Editor/Core/CatalogClient.cs) | HTTP URL policy, streaming caps, download | No Unity object creation; no automatic redirects |
+| [Providers](../Package/Editor/Providers/) | Translate local/API/manifest data to DTOs | Do not call UI or AssetDatabase |
+| [ExplorerSettings](../Package/Editor/Core/ExplorerSettings.cs) | Project-local ScriptableSingleton configuration | Read/write on Editor thread |
+| [AnnotationStore](../Package/Editor/Core/AnnotationStore.cs) | User curation independent of provider data | Single writer assumed; migrations/recovery missing |
+| [AssetImportService](../Package/Editor/Import/AssetImportService.cs) | Validate variant, stage/hash, copy/import, provenance | Final Unity operations on Editor main thread |
+| [AssetExplorerWindow](../Package/Editor/UI/AssetExplorerWindow.cs) | Search/results/details, annotation controls, previews, import action | Own UI lifetime and Unity Texture2D objects |
+| [Optional CLI sample](../Package/Samples~/UnityCLI/Editor/AssetExplorerCliCommands.cs) | Command-to-service adapter, JSON serialization | Pipeline dependency isolated in imported sample |
+
+## Data flow
+
+```mermaid
+flowchart TD
+  UI[UI Toolkit window] --> C[CatalogService]
+  CLI[Optional CLI sample] --> C
+  C --> L[LocalFolderProvider]
+  C --> P[PolyHavenProvider]
+  C --> H[HostedJsonProvider instances]
+  P --> HTTP[CatalogClient]
+  H --> HTTP
+  UI --> A[AnnotationStore]
+  CLI --> A
+  A --> AJ[ProjectSettings annotations.json]
+  UI --> I[AssetImportService]
+  CLI --> I
+  I --> S[Local source or Library staging]
+  S --> F[CompleteImport on Editor thread]
+  F --> DB[Assets imported file and AssetDatabase]
+  F --> PJ[ProjectSettings imports.json]
+```
+
+Discovery normalizes metadata without importing asset files. Selected thumbnails may trigger their own HTTP requests. Curation references global IDs before or after import. Import chooses one explicit variant, stages/hash-checks bytes locally, then copies to a unique path and calls AssetDatabase before writing provenance. The hash is locally computed; provider checksum verification is not implemented.
+
+## Existing interfaces and identity
+
+`IAssetCatalogProvider` has `Id`, `DisplayName`, `SearchAsync(AssetSearchQuery, CancellationToken)`, `GetAssetAsync(string, CancellationToken)`, and `GetVariantsAsync(string, CancellationToken)`. Searches return `IReadOnlyList<CatalogAsset>`; the other methods return an asset or variants. `CatalogService.SearchWithDiagnosticsAsync` adds a provider-ID-to-error map beside successful assets. `AssetSearchQuery` contains text and a limit, not cursors or filter expressions.
+
+`GlobalId = ProviderId + ":" + AssetId`. Current provider identities:
+
+- `local`: first 20 hex characters of SHA-256 of the absolute path with slash normalization. Moves, clone locations, and path spelling can affect identity.
+- `polyhaven`: provider slug used as asset ID.
+- `hosted-<12 hex>`: SHA-256 prefix of exact manifest URL, followed by manifest asset ID. URL changes can orphan annotations; `catalogId` does not determine identity.
+
+Do not silently change these algorithms or truncate/parse IDs differently in UI and CLI. A portable identity scheme needs aliases/migration of annotations, collections, and provenance; see [identity research](Research-05-IdentityAndPersistence.md). Do not treat a false dependency flag as independent evidence that companion files do not exist.
+
+## Hosted schema contract
+
+Use the existing [sample manifest](../Package/Samples~/HostedCatalog/catalog.json) as the concrete starting fixture. Fields include `schemaVersion`, `name`, `catalogId`, and `assets`; each asset has an ID and optional details/tags/metadata/downloads. Variant `dependencies` is inspected only for a nonempty array. Relative URLs resolve against the manifest URL, including its directory.
+
+Current parser enforces the assets array and URL policy, skips blank/colon-containing asset IDs, and reads optional values. It does **not** validate schema version, uniqueness, field/collection budgets, dependency completeness, or declared file size against content. Target: explicit version validation and useful per-entry diagnostics, preserving a documented policy for partial catalogs. Do not invent a server API when a static manifest suffices.
+
+## Storage and consistency
+
+| Active project path | Scope | Existing write behavior |
+|---|---|---|
+| `ProjectSettings/AssetExplorerSettings.asset` | Provider settings and remote import gate | Unity serialized singleton save |
+| `ProjectSettings/AssetExplorer/annotations.json` | Annotations and named collections | Temp file, delete prior file, move temp |
+| `ProjectSettings/AssetExplorer/imports.json` | Provenance records | Read list, append, direct rewrite |
+| `Library/AssetExplorer/Staging/` | Remote temporary bytes | GUID filename; cleanup on transfer error and normal completion path |
+| `Assets/ImportedCatalog/` | Imported project files | Generate unique path, copy without overwrite, AssetDatabase import |
+
+Assume one Editor/writer per project. Target: schema versions, validated load, backup-preserving replacement, explicit corrupt-file recovery, and failure reporting. A final-copy/import/provenance failure can leave partially completed state; a recoverable job record or compensation design is required before unattended imports. Pre-copy validation and hash exceptions also need cleanup coverage. Do not label current writes atomic or transactional.
+
+## Threading, cancellation, and performance
+
+Only pure HTTP/DTO work should run off-thread. UI Toolkit, Texture2D operations, settings singleton access, AssetPreview, and AssetDatabase belong on the Editor thread. `StageAsync` reads Unity settings before remote I/O, so invoke its entry point on the Editor thread; `CompleteImport` must return there after awaiting. AnnotationStore path resolution currently assumes the active project is the process working directory.
+
+Local scans return already-completed Tasks and can block the caller. Hashing and final copying are synchronous. Sequential provider searches can delay local results behind network calls. The window cancels superseded searches, but variants, previews, and imports use `CancellationToken.None`. CLI methods synchronously wait on shared services on the main thread. Measure stalls and lifecycle races before adding concurrency.
+
+Preserve current limits: 250 UI results, 30 CLI results, per-provider allocation of the requested total, JSON/thumbnail/remote asset limits of 5/2/150 MiB. They are guardrails, not complete memory or latency budgets. Target: fixture-driven background local indexing, bounded preview decode/cache, explicit body-read deadline and cancellation, then pagination/capabilities only when needed. The quantitative responsiveness target is NFR-04; no benchmark is claimed.
+
+## Security and privacy
+
+Current controls include HTTPS or loopback HTTP, rejection of embedded credentials, disabled automatic redirects, bounded remote streaming, filename sanitization, Assets-subfolder containment checks, a unique output path, default remote imports off, and rejection of dependency-marked variants and unsupported extensions. Import supports `.fbx`, `.obj`, `.png`, `.jpg`, `.jpeg`, `.tga`, `.wav`, `.mp3`, and `.ogg`; browsing also finds `.prefab` and `.mat` locally.
+
+These controls do not certify asset content. Catalogs can request permitted URLs on different or private hosts, local symlinks may cross intended boundaries, image dimensions are unbounded, and native media importers process downloaded bytes. Source links also need an explicit navigation policy. Proposed hardening in [security research](Research-03-HostedCatalogSecurity.md) precedes broad use with untrusted catalogs.
+
+There is no explorer analytics/upload pipeline in inspected source. Providers still see HTTP requests, and annotation/provenance files can contain private paths, comments, or URLs. Configure VCS/export policy accordingly; future shared diagnostics must redact these values. Do not store authentication secrets in public manifests or ProjectSettings when private providers are later introduced.
+
+## Testing, deployment, and observability
+
+See [Testing](Testing.md) for install, EditMode, integration, and manual acceptance gates. No authored suite exists and this documentation task did not launch Unity or run its tests. Concurrent activity generated package metadata and installed its local dependency. Publish the base UPM only after clean-project checks, dependency resolution, stable `.meta` files, code-license/distribution decisions, and package documentation review. Hosted sample publication is separate and optional; this session publishes nothing.
+
+Diagnostics currently use status text, `ProviderErrors`, warnings, and provenance. Target: concise operation/provider IDs, durations, result/byte counts, and actionable error categories without a central telemetry service. Avoid replacing useful failures with empty result sets. A release record should state exact versions, commands, discovered/test counts, failures, and hardware for measurements.
+
+## Traceability and staged delivery
+
+| Requirement | Owning component | Verification / delivery |
+|---|---|---|
+| FR-01, FR-05, FR-08 | Registry, providers, HTTP, window | Multi-source and partial-failure fixtures; D1-D2 |
+| FR-02, FR-03 | DTOs, providers, details/preview | Missing-field and selection/lifetime checks; D2, D5 |
+| FR-04, FR-10, NFR-05 | Store, identity, curation filter | Restart/corrupt-write/limited-result checks; D3 |
+| FR-06, FR-07, NFR-03 | Staging, importer, URL policy | Transfer/containment/no-overwrite/provenance failure tests; D4 |
+| FR-09 | Sample and Pipeline integration | Separate base/sample compilation and discovery; D6 |
+| NFR-01, NFR-02 | Package and host manifests, asmdef | Clean host and minimum-version install; D1, D7 |
+| NFR-04, NFR-06 | Local provider and UI lifecycle | Recorded responsiveness and keyboard/theme checks; D5 |
+| NFR-07 | HTTP, stores, diagnostic surfaces | Inspect outgoing behavior and redact export/log values; D2-D4, D7 |
+
+The [delivery plan](DeliveryPlan.md) starts with verifying current wiring and compilation, then contract tests, persistence, importer hardening, UX/performance, optional CLI, and release evidence. This documentation task records that direction without editing implementation.

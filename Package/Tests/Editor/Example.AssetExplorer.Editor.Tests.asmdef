@@ -1,0 +1,7 @@
+{
+  "name": "Example.AssetExplorer.Editor.Tests",
+  "rootNamespace": "Example.AssetExplorer.Tests",
+  "references": ["Example.AssetExplorer.Editor"],
+  "includePlatforms": ["Editor"],
+  "optionalUnityReferences": ["TestAssemblies"]
+}
