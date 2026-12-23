@@ -2,7 +2,7 @@
 
 ## Start here
 
-Read [Docs/CurrentState.md](Docs/CurrentState.md), the relevant [requirements](Docs/requirements.md), and [architecture](Docs/TechnicalArchitecture.md) before a change. Use [DeliveryPlan.md](Docs/DeliveryPlan.md) for the next unfinished task and [Testing.md](Docs/Testing.md) for checks. Asset Nexus is provisional; do not rename public identifiers as incidental cleanup.
+Read [Docs/CurrentState.md](Docs/CurrentState.md), the relevant [requirements](Docs/requirements.md), and [architecture](Docs/TechnicalArchitecture.md) before a change. Use [DeliveryPlan.md](Docs/DeliveryPlan.md) for the next unfinished task and [Testing.md](Docs/Testing.md) for checks. The release identity was decided on 2026-12-23: Asset Nexus, `com.sahara.asset-nexus`, namespace `Sahara.AssetNexus`. Do not rename public identifiers as incidental cleanup.
 
 The 2026-11-14 baseline is source-inspected only. Do not claim successful Unity compilation, live provider compatibility, or passing tests without new execution evidence. No Git repository was detected at the original baseline; a repository now exists. Inspect current version-control state before any Git operation and preserve unrelated work.
 
@@ -10,14 +10,14 @@ The 2026-11-14 baseline is source-inspected only. Do not claim successful Unity 
 
 - `Package/` is the distributable UPM source. Product changes normally belong here.
 - `NexusWorkbench/` is the Unity host (6000.6.0f1 at baseline), not the package root.
-- The host currently references the package with `file:C:/Unity Projects/asset-nexus/Package`. On another machine, install `Package/package.json` from disk or deliberately use portable `file:../../Package` relative to the host Packages folder. Preserve concurrent manifest edits.
+- The host references the package with the portable path `file:../../Package`, relative to the host Packages folder. In another project, install `Package/package.json` from disk. Preserve concurrent manifest edits.
 - `Package/Editor/Core/` holds DTOs, registry, HTTP, settings, and annotation storage; `Providers/` holds adapters; `Import/` stages/completes imports; `UI/` owns the window.
-- `Package/Samples~/UnityCLI/Editor/` is optional. Base code must compile without `com.unity.pipeline`. The sample has a likely constructor mismatch against the inspected Pipeline 1.0.0 cache; reproduce before fixing, then verify discovery.
-- The original baseline had no project-authored tests; the authored import suite now exists. Package `.meta` files appeared during documentation generation; preserve their GUIDs. Use Testing.md and the dependency-import record for current commands/evidence; add meaningful EditMode regressions for behavior changes.
+- `Package/Samples~/UnityCLI/Editor/` is optional. Base code must compile without `com.unity.pipeline`. The sample compiles against Pipeline 1.0.0 and has no assembly definition of its own; after changing it, verify compilation and command discovery.
+- The EditMode tests are in `Package/Tests/Editor/` (assembly `Sahara.AssetNexus.Editor.Tests`). Preserve the GUIDs in package `.meta` files. Use Testing.md for current commands/evidence; add meaningful EditMode regressions for behavior changes.
 
 ## Implementation conventions
 
-- Follow current C# formatting: four spaces, braces on separate lines, `Example.AssetExplorer` namespace, PascalCase public members. Preserve serialized fields and existing JSON shape unless adding an explicit migration.
+- Follow current C# formatting: four spaces, braces on separate lines, `Sahara.AssetNexus` namespace, PascalCase public members. Preserve serialized fields and existing JSON shape unless adding an explicit migration.
 - Reuse `CatalogService`, `IAssetCatalogProvider`, normalized DTOs, `AnnotationStore`, and `AssetImportService`; UI and CLI must not develop separate provider/import logic.
 - Providers handle I/O and metadata normalization, not UI Toolkit or AssetDatabase calls. Do not modify provider metadata when saving user annotations.
 - Keep UI Toolkit, Texture2D, AssetPreview, Unity singleton/settings access, and AssetDatabase on the Editor main thread. HTTP/DTO work may run off-thread. `StageAsync` initially reads settings; `CompleteImport` requires the main thread.
@@ -42,7 +42,7 @@ Do not edit `NexusWorkbench/Library`, `Temp`, generated project/solution files, 
 
 The initially observed host `Assets/Editor/HubForceResolve.cs` was a self-deleting bootstrap helper and disappeared during documentation generation. Do not recreate it as product logic. Record Editor/bootstrap side effects separately from intentional task edits.
 
-For behavior changes, run relevant EditMode tests and the affected smoke journey. No authored tests at baseline means a zero-test run is not validation. After adding the proposed test assembly, Testing.md documents a batch invocation using `-runTests`, `-testPlatform EditMode`, and explicit output files; omit `-quit`. UI changes also require manual theme, keyboard, selection/lifecycle checks. Run live provider checks only when needed; keep deterministic tests independent of public API uptime.
+For behavior changes, run relevant EditMode tests and the affected smoke journey. A zero-test run is not validation. Testing.md documents a batch invocation using `-runTests`, `-testPlatform EditMode`, and explicit output files; omit `-quit`. UI changes also require manual theme, keyboard, selection/lifecycle checks. Run live provider checks only when needed; keep deterministic tests independent of public API uptime.
 
 Report what changed, checks actually executed, test counts/results, and remaining limitations. For Markdown-only work, check links, required artifacts, names, and claims; do not launch Unity merely to validate prose.
 
