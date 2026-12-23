@@ -4,7 +4,7 @@
 
 The user explicitly invoked planning-and-task-breakdown after receiving the six specs. The [capability map](../CAPABILITY-MAP.md) records earlier module/React-stack approval; detailed contracts remain the planning baseline, not a claim of new runtime execution.
 
-During drafting, tasks/plan.md and tasks/todo.md appeared with unfinished dependency-aware import work. Inspected their spec and unchecked tasks, preserved both files, and asked for a separate destination. The user explicitly selected tasks/rust-admin/plan.md and tasks/rust-admin/todo.md. The [Rust/admin plan](../tasks/rust-admin/plan.md) and [checklist](../tasks/rust-admin/todo.md) are this initiative's only task-state target; the default import plan remains separate.
+During drafting, tasks/plan.md and tasks/todo.md appeared with unfinished dependency-aware import work. Inspected their spec and unchecked tasks, preserved both files, and asked for a separate destination. The user explicitly selected tasks/rust-admin/plan.md and tasks/rust-admin/todo.md. The Rust/admin plan (tasks/rust-admin/plan.md) and checklist (tasks/rust-admin/todo.md) are this initiative's only task-state target; the default import plan remains separate.
 
 ## Result
 

@@ -1,51 +1,51 @@
-# Asset Nexus verification plan
+# Testing and verification
 
-Current import verification: the authored Editor assembly and deterministic filesystem/loopback fixtures exist in `Package/Tests/Editor/`. The workbench includes the package in `testables`. See the [dependency-import execution record](log-2026-11-15-dependency-imports.md) for final counts and artifacts. Historical documentation-only baseline results do not satisfy these gates.
+This page describes how to run each check and records the latest result per suite. Older dated evidence was moved to [Testing history](log-2026-12-23-testing-history.md) and other dated logs under `Docs/`.
 
-From `NexusWorkbench/`, outside Play Mode:
+Evidence and logs live in the git-ignored local `TestResults/` folder unless noted. Do not link to files in that folder from tracked Markdown; name them as local evidence.
+
+## Toolchains used by the recorded checks
+
+- Unity **6000.6**, tested on **6000.6.0f1**; older Unity versions are unsupported and untested (B4 6000.0 matrix dropped by user decision on 2026-12-23). Pipeline `1.0.0`, Test Framework `1.8.0`, URP `17.6.0`, Newtonsoft `3.2.2` resolved in `NexusWorkbench`.
+- Rust `1.100.0` with locked dependencies.
+- Node `24.14.1`, npm `11.19.0`, Playwright `1.65.1`.
+- Blender 4.2–5.x accepted for `.blend`; recorded runs used Windows Blender `5.2.3 LTS` and `5.0.0`.
+
+## Server and Admin checks
+
+Run from the workspace root. Use disposable roots, state and tokens; never point failure tests at real project data.
 
 ```powershell
-unity command editor set_auto_tick --enabled true --persist false --format json
-unity command script recompile --format json
-unity command script recompile_status --format json
-unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json
-unity command test status --format json
+cargo fmt --manifest-path Server/Cargo.toml -- --check
+cargo clippy --manifest-path Server/Cargo.toml --locked --all-targets -- -D warnings
+cargo build --manifest-path Server/Cargo.toml --locked
+cargo test --manifest-path Server/Cargo.toml --locked
+
+npm --prefix Admin ci --ignore-scripts
+npm --prefix Admin run typecheck
+npm --prefix Admin run lint
+npm --prefix Admin run build
+npm --prefix Admin run test -- --run
+npm --prefix Admin run test:agent-contract
+npm --prefix Admin run test:capture
+npm --prefix Admin run test:e2e
 ```
 
-Poll compile and test status to completion; require a nonzero count with no unexplained failures/skips. Restore temporary auto-tick state afterward. Installed Pipeline 1.0.0 uses `--enabled`, despite older skill examples using `--enable`. A compile request or process exit is not a successful test result.
+`test:capture` runs the capture Playwright specs and needs Chromium (`npm --prefix Admin exec -- playwright install chromium`). `test:e2e` runs the full browser suite; the build server and `Admin/dist` must exist first.
 
-The reviewable `TestResults/LocalBundleWindowSmoke.cs` entries `Run` and `HostedRun` exercise actual search/selection, reviewed sets, remote opt-in, two keyboard imports, native texture paths and all provenance hashes. `SampleBundleWindowSmoke.HostedRun` serves the final distributed sample. Each uses a private destination/store, cleans owned fixtures and restores selection/remote settings in memory. They leave a check window for appearance inspection; call their `Close` entry afterward. `ThemeCheck` changes the Editor skin for approved appearance checks; restore the original skin. These local helpers and raw results are verification artifacts, not shipped package dependencies.
+CI splits only the browser suite into two matrix jobs with Playwright shards:
 
-Focused suites include `ImportPlanTests`, `ObjDependencyResolverTests`, `BundleStagingTests`, `ImportRecordStoreTests`, `BundleCommitTests`, `BundleMaterialBindingTests`, `LocalBundleWorkflowTests`, `PolyHavenDependencyTests`, `HostedDependencyTests`, `HostedFbxBundleTests`, `BundleWindowLifecycleTests`, `DependencyImportSafetyTests` and the retained `SelectedAssetImportTests`. Use `--filter <fixture>` with the same async/poll sequence. Real byte-limit cases allocate/transfer up to 150 MiB; allow about 90 seconds for a full run. Native URP checks render and assert the basic surface, as well as inspecting texture objects.
+```powershell
+node .github/scripts/check-playwright-shards.mjs
+npm --prefix Admin run test:e2e -- --shard=1/2
+npm --prefix Admin run test:e2e -- --shard=2/2
+```
 
-## Setup and test boundaries
+The shard check runs `playwright test --list` for the full suite and both shards. It fails if the shard union has missing, extra or duplicate tests. It does not hard-code a test count. Do not add Playwright retries.
 
-Complete the remaining [Delivery D1](DeliveryPlan.md) checks: verify the now-configured sibling package reference, compile it without the optional CLI sample, and record host/package/resolved dependency versions. Use disposable data for destructive/error cases and preserve existing curation files.
+## Unity EditMode checks
 
-Authored test location: `Package/Tests/Editor/`, with Editor-only assembly `Example.AssetExplorer.Editor.Tests` referencing the production assembly and test framework. Keep the package in host `testables` for discovery as a dependency; confirm the actual tests appear. This is consistent with [Unity package test guidance](https://docs.unity.com/en-us/engine/6000.0/manual/packages-list/cus-pkg-development/cus-tests), accessed 2026-11-14. The test assembly is Editor-only and does not require Pipeline.
-
-Prefer deterministic provider/HTTP/filesystem fixtures. Live Poly Haven availability is an opt-in integration check, not a prerequisite for unit test success. Existing static singletons/current-directory storage may require a small injection seam when adding isolated tests; do not point failure tests at real project annotations.
-
-## Broader delivery coverage (some still proposed)
-
-| Area | Meaningful cases | Expected outcome |
-|---|---|---|
-| Registry/identity | Two hosted URLs with same entry ID; malformed global IDs; missing provider | Distinct global IDs or clear failures; no cross-provider annotation collision |
-| Hosted schema | Missing assets, unknown version, duplicate/invalid IDs, relative URLs, missing fields | Defined validation errors; unknown values preserved; explicit partial-entry policy |
-| Search | Healthy plus failing provider, canceled request, total cap | Healthy results retained, providerErrors accurate, cancellation not disguised as empty success |
-| Local scan | No matches in large tree, unsupported files, inaccessible directories, symlinks | Bounded/responsive policy demonstrated; failures identified; identity changes documented |
-| Curation | Round trip all fields/collections, malformed JSON, interrupted replace, repeated writer | Recoverable data and visible errors under the chosen single-writer policy |
-| HTTP | Redirect, non-loopback HTTP, credentials, invalid scheme, allowed host policy, slow/chunked bodies | Reject forbidden targets; enforce counted byte limits and cancellation/deadlines |
-| Media | Invalid bytes and huge decoded dimensions | Controlled failure and bounded memory; no stale preview attached |
-| Import | Unsupported/unresolved variants, disabled remote, local missing file, unsafe/symlink destination | Reject before final project mutation under documented policy |
-| Provenance | Two copies, hash match, failed record write after copy | Unique outputs with accurate records or explicit recoverable partial job state |
-| CLI sample | Separate compilation/discovery, JSON serialization and shared service parity | Intended command names and parseable payloads, no Pipeline requirement in base package |
-
-Some rows target missing hardening rather than describing current behavior. Write failing tests when implementing those requirements, then make the smallest supporting change.
-
-## Batch execution
-
-Run from the workspace root with the workbench closed in other Editor processes. This example assumes the normal Hub installation path; verify it on the actual machine. The assembly name below is the authored test assembly. Use a separate disposable host if the workbench is open; do not run two Editors on the same project.
+Run from the workspace root with `NexusWorkbench` closed in other Editor processes. Do not run two Editors on the same project. This uses the normal Unity Hub path; locate the installed Editor if it differs.
 
 ```powershell
 $unityEditor = 'C:\Program Files\Unity\Hub\Editor\6000.6.0f1\Editor\Unity.exe'
@@ -56,135 +56,61 @@ New-Item -ItemType Directory -Path $resultsDirectory -Force | Out-Null
 & $unityEditor -batchmode -projectPath $workbenchPath -runTests -testPlatform EditMode -assemblyNames Example.AssetExplorer.Editor.Tests -testResults (Join-Path $resultsDirectory 'editmode.xml') -logFile (Join-Path $resultsDirectory 'editmode.log')
 ```
 
-The invocation follows [Unity batch test guidance](https://docs.unity3d.com/6000.6/Documentation/Manual/test-framework/run-tests-from-command-line.html), accessed 2026-11-14, and was cross-checked against cached Test Framework 1.8.0 option parsing. Omit `-quit`: the inspected SettingsBuilder explicitly warns it prevents command-line test execution. Inspect logs and result XML, assert that the intended assembly ran with a nonzero test count, and record failures/skips. A process exit alone or zero tests does not satisfy a gate. Keep generated results out of a future source distribution.
+Omit `-quit`; the inspected Test Framework SettingsBuilder warns it prevents command-line tests. Inspect the result XML and log: require a nonzero test count and no unexplained failures or skips. A process exit alone is not a pass.
 
-## Manual end-to-end acceptance
+Focused suites can be run with the same command plus `-testFilter <name>` (or with `unity command ... --filter <name>` and status polling). Useful filters include `ExplorerWindowTests`, `SelectedAssetImportTests`, `BatchImportWindowTests`, `BundleWindowLifecycleTests`, `BlenderToolchainTests`, `BlendImportPlanTests`, `BlendDependencyResolverTests`, `BlenderExportFixtureTests`, `BlenderModelConverterTests`, `BlendImportWorkflowTests`, `BlendMaterialBindingTests`, `BundleCommitTests`, `HostedPaginationTests` and `CatalogRefreshTests`.
 
-1. Compile without sample; open `Window > Asset Explorer`; search a supported fixture under host Assets and inspect its ID, unknown license, and preview.
-2. Serve the provided HostedCatalog layout via HTTPS or loopback HTTP; configure two independent catalog URLs. Search `crate`; confirm separate provider IDs and relative PNG/OBJ paths. The bundled OBJ is 245 bytes.
-3. Make one provider fail; verify successful results plus its error. Test offline local-only selection as well as all-provider behavior.
-4. Explicitly save favorite/tags/review state/custom metadata; add comment/collection; restart Unity and verify all fields. Confirm filtering is limited to fetched results.
-5. With a deliberately selected fixture and authorization to import, first test the remote-disabled rejection, then enable remote imports and import `obj-original` twice. Verify unique outputs and both provenance records, including SHA-256.
-6. Import the structured textured dependency sample twice and inspect its material/texture object paths and per-file hashes. Reject archives, scripts, unresolved dependency variants, `.prefab`, `.mat`, and unsupported `.hdr`/`.exr` variants without pretending a complete model/material was imported.
-7. Exercise rapid selection, search cancellation, delayed preview/window closure, repeated opening, long text, keyboard traversal, both Editor themes, and display scaling. Inspect Console and object/memory lifetime.
-8. After resolving the [CLI mismatch](Research-06-UnityCLI.md), import the optional sample in a separate baseline, discover commands, search/inspect, and test an authorized fixture import. Check its output against UI results.
-9. Enter Play mode and verify the Editor-only assembly introduces no player dependency. The package minimum is Unity **6000.6** (tested on **6000.6.0f1**); older versions are not supported and were not tested. The former 6000.0 minimum-version matrix (B4) was closed by user decision on 2026-12-23, not by a test.
+The `.meta` write failure (`Cannot open file ... .meta for write`) is intermittent in asset-writing tests. Keep that run and repeat; product code and tests do not hide it. The 2026-12-23 watcher comparison counted 5 error lines in 3 workspace runs versus 0 in 3 alternated runs of a temp copy; see [the probe log](log-2026-12-23-meta-write-probe.md).
 
-## Evidence required
+## Manual and live checks
 
-Record date, exact Editor/Pipeline/CLI versions, resolved Newtonsoft version, fixture IDs, commands, test counts, result/log locations, manual outcomes, failures, and unresolved limitations. For NFR-04 use the 20-run/10,000-file benchmark in [UX research](Research-04-ExplorerUXAndPerformance.md) and record hardware/storage plus cold/warm conditions. Do not substitute network latency for local-search timing or claim an unmeasured performance result.
+Run a live Unity Editor for UI checks. Set the theme through the Editor, resize the window to normal and narrow widths, and inspect each screenshot. Do not leave the Editor in Play Mode.
+
+1. Compile without the optional CLI sample. Open **Window > Asset Explorer**. Search a local fixture and inspect identity, unknown license, preview and variants.
+2. Configure two hosted catalog URLs. Search `crate`; check separate provider IDs, relative URLs and independent provider errors.
+3. Save favorite, tags, review status, custom metadata, a comment and a collection. Reopen the Editor and verify all fields. Check that filters apply to fetched results only.
+4. Test remote-disabled rejection, then explicitly enable remote imports and import a small declared bundle twice. Verify unique output paths, material binding and provenance hashes.
+5. Exercise rapid selection, search cancellation, window close during staging, repeated opening, long text, keyboard traversal, both Editor themes, narrow width and display scaling. Check focus visibility and Console output.
+6. Run real OS key events through search, selection, variant choice, import, cancel, batch removal and annotation save.
+7. For `.blend`, run the focused Blender tests and the live smoke with a disposable loopback server and host backup. Verify conversion provenance, material maps, source unchanged and no raw `.blend` under `Assets/`. Clean up disposable assets and restore settings.
+8. For live Poly Haven, use a separate opt-in run against the public API. Record the date and results; do not make deterministic tests depend on public uptime.
+9. For optional CLI, copy the sample into a temporary `Assets/Editor` folder, compile, discover commands and test refusals/import with disposable fixtures, then remove the sample and recompile clean.
+
+Enter Play Mode only to confirm the Editor-only assembly adds no player dependency.
+
+## Latest results
+
+| Suite or check | Latest result | Date |
+|---|---|---|
+| Server Rust gates (`fmt`, `clippy`, `build`, `test --locked`) | Pass; 119 tests passed, 0 failed (A5 record in `tasks/bulk-release/todo.md`) | 2026-12-23 |
+| Admin `typecheck`, `lint`, `build` | Pass (A5 record) | 2026-12-23 |
+| Admin unit tests (`vitest run`) | 112 passed (A5 record) | 2026-12-23 |
+| Admin agent-contract | 1 passed (A5 record) | 2026-12-23 |
+| Admin capture tests | 8 passed (A5 record) | 2026-12-23 |
+| Admin Playwright browser suite | 85 passed in the full run (A5 record); local `--list` shard partition: 43 + 42 = 85 (F1b) | 2026-12-23 |
+| Unity EditMode full `Example.AssetExplorer.Editor.Tests` | 326 passed, 0 failed/skipped/inconclusive, 0 compiler warnings/errors; 158.56 s (`final-full-editmode.xml`). Prior transient `.meta` race run kept: 323/326. | 2026-12-23 |
+| B3 focused Unity suites | `ExplorerWindowTests` 9/9, `SelectedAssetImportTests` 18/18, `BatchImportWindowTests` 14/14, `BundleWindowLifecycleTests` 9/9 | 2026-12-23 |
+| B3 light/dark/narrow visual layout and keyboard journey | 28 screenshots inspected; 15 keyboard screenshots; fixes covered by tests | 2026-12-23 |
+| B3 live paged catalog | 520 assets over 3 pages, refresh/archive/search, 3-asset batch import with provenance | 2026-12-23 |
+| B3 live Poly Haven | 2405 assets (522 models), `polyhaven:Barrel_01` 304 variants, `fbx/1k/fbx` 5 files imported after opt-in | 2026-12-23 |
+| B3 CLI refusals | Remote-disabled, unresolved dependency, unprepared local bundle and hosted missing companion all refused clearly with unchanged state | 2026-12-23 |
+| `.blend` live smoke | 42/42 checks passed; Blender 5.2.3 LTS and 5.0.0 test runs passed | 2026-12-18 |
+| `.meta` write-race investigation | Workspace: 5 `.meta` error lines in 3 runs (324/326, 325/326, 324/326). Temp copy: 0 error lines in 3 runs (326/326 each). Cause not isolated. | 2026-12-23 |
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push, on pull requests and on manual dispatch, on `windows-2025` runners with Rust `1.100.0`, Node `24.14.1` and npm `11.19.0`. A newer commit on the same branch or pull request cancels the older run. The token is read-only, no secrets are used, and third-party actions are pinned to commit SHAs.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pushes, pull requests and manual dispatch on `windows-2025`. It uses Rust `1.100.0`, Node `24.14.1` and npm `11.19.0`. A newer run on the same branch or pull request cancels the older one. The workflow has read-only `contents` permission and pins third-party actions to commit SHAs.
 
-| Job | Runs | Time limit |
-|---|---|---|
-| Server gates | `cargo fmt --check`, then `clippy -D warnings`, `build` and `test` with `--locked` | 30 min |
-| Admin gates | `npm ci --ignore-scripts`, Playwright Chromium install, debug server build, then `typecheck`, `lint`, `build`, `test -- --run`, `test:agent-contract`, `test:capture`, `test:e2e` | 45 min |
+- **Server gates** (30 min): toolchain setup, Cargo cache, `cargo fmt --check`, `clippy -D warnings`, `build` and `test --locked`. On failure it redacts `ci-logs/` and uploads `server-test-results-<run_attempt>`.
+- **Admin gates** (45 min): Rust build, Node/npm/Deps setup, Chromium install, Playwright shard partition check, `typecheck`, `lint`, `build`, unit tests, agent-contract and capture tests. It does not run the full browser suite. On failure it redacts `ci-logs/` and `Admin/test-results/` and uploads `admin-test-results-<run_attempt>`.
+- **Admin browser shard** (45 min, matrix `1/2` and `2/2`, fail-fast false): same Rust/Node/npm/deps/Chromium setup, server build, UI build and `test:e2e -- --shard=<shard>/2`. On failure it redacts `ci-logs/` and `Admin/test-results/` and uploads `admin-e2e-results-shard-<shard>-<run_attempt>`.
 
-The UI build comes before the unit tests on purpose: the agent contract test is part of `test -- --run` and starts the debug server with `Admin/dist`, so a clean checkout needs both builds and Chromium first.
+Redaction runs before every upload so disposable fixture tokens in traces are overwritten; token files and server state stay in the runner's temporary folder and are not uploaded. The live GitHub job log is not rewritten.
 
-A failed run keeps command logs, and for the Admin job Playwright traces and test output, as artifacts for 7 days. Token files and server state stay in the runner's temporary folder and are not uploaded. Traces and failure logs do record the disposable fixture tokens, so [`.github/scripts/redact-artifacts.py`](../.github/scripts/redact-artifacts.py) overwrites every 64-hex string (tokens and SHA-256 values alike) before the upload. The live job log on GitHub is not rewritten.
+**Unity EditMode tests are not run in CI**; they remain a local gate. Adding them needs a Unity license/runner decision, an Editor matching `6000.6.0f1`, and Blender 4.2–5.x or an explicit decision to keep real-Blender tests local.
 
-**Unity EditMode tests are not run in CI; they remain a local gate** (see [Batch execution](#batch-execution)). Adding them would need:
+## Historical records
 
-- A Unity license stored as a repository secret, and a decision on which license terms allow that use.
-- An Editor matching the package minimum and host version (`6000.6.0f1`): a container image or a runner with the Editor installed. Older Unity versions are not supported and were not tested; the current suite has been run only on Windows.
-- Blender 4.2–5.x on the runner, or an explicit decision to leave the real-Blender tests local.
-
-## Paged hosted catalogs and batch import (2026-12-23)
-
-Unity `6000.6.0f1` EditMode, `NexusWorkbench`, `-runTests -testPlatform EditMode -assemblyNames Example.AssetExplorer.Editor.Tests` (results under `TestResults/bulk-release/b2/`):
-
-- **Red before implementation:** `red-pagination-failing.xml` — `HostedPaginationTests` failed against the single-page `HostedJsonProvider`.
-- **Paged catalog focused fixtures:** `HostedPaginationTests` **11/11 passed** (`hosted-pagination.xml`); all `Hosted*` fixtures **33/33 passed** (`hosted-affected.xml`). Covers multiple pages, unchanged IDs relative URL resolution and caching, foreign links (host/scheme/port/path), repeated and self-looping links, over/at 16 pages, failing later page, cancellation with no partial cache, refresh, and duplicate IDs (first wins).
-- **Batch import focused fixtures (B2 review fixes):** `BatchImportTests` 8 and `BatchImportWindowTests` 12, **20/20 passed** (`review-batch.xml`); `CatalogRefreshTests` **10/10 passed** (`review-catalog.xml`, including overlapping search, failed search and new user selection winning). Covers mixed ready/blocked assets, failure in the middle, cancellation between assets and during staging, 50-asset limit (and removing from 51 down to 50 starting preparation), bundle provenance and unique folders matching single import, default/change/remove variant, removing a row keeping other choices/resolved sets without re-lookup or rebuild, lazy variant lookup, single-selection details unchanged, selection across sort/filter/view/search, per-asset results and counts, window closed or details rebuilt during a batch (staging cleaned, earlier imports kept), list/rebuild controls disabled while importing and re-enabled on finish/cancel/failure with Cancel batch available, Shift+Arrow shrink/extend/scroll, no stale row-index callbacks and no stale callbacks. `batch-focused-meta-race.xml` records an earlier 14/15 run with the transient `.meta` write race; `review-full-meta-race.xml` records the same race in `BundleCommitTests` on the B2 review pass.
-- **Full assembly:** clean run **316 total, 316 passed, 0 failed, 0 skipped, 0 inconclusive** (`review-full-editmode.xml`, 151.0 s, no compiler errors or warnings). The previous review run passed **315/316** with the transient `.meta` write race in `BundleCommitTests.RepeatImportsUseDistinctFoldersAndPreserveEarlierRecords` (`review-full-meta-race.xml`). Earlier B2 runs remain in `full-editmode.xml` (308/308) and `full-editmode-meta-race.xml` (305/308).
-- **Live batch-view visual check (2026-12-23, 6000.6.0f1):** disposable local fixtures in a live `NexusWorkbench` Editor: ready assets with one blocked asset, 51-asset limit, run in progress, and finished results (imported/failed/skipped counts and per-asset results), in Dark and Light and at normal (1120 px) and narrow (680 px) widths — 16 screenshots `TestResults/bulk-release/b2/batch-{ready,over50,running,finished}[-narrow]-{dark,light}.png`, with `visual-check-{dark,light}.json` recording clean cleanup (`leftoverStaging: []`, destination/root removed, remote setting restored, original dark theme restored). Inspected fixes: readable B/KB/MB sizes in rows and progress, singular/plural `Imported 1 file`, running summary/button no longer saying `Batch finished`, omitted zero resolving count, and 51-asset limit button wording `Import 51 assets`. Live key probe: built-in `SelectionType.Multiple` handled Ctrl+A and scrolled with Shift+Down, but Shift+Up from rows 1-3 extended to 0-3 instead of shrinking to 1-2, so the custom handler was kept/fixed (deferred enforcement after ListView's built-in mutation); observations in `live-key-probe.txt`.
-- **Meta write error probe:** disposable `MetaProbe.cs` in the live Editor reproduced `Cannot open file ... .meta for write` after 15-24 rapid new-file imports; the `.meta` existed with valid GUID, retry+Refresh kept the same GUID/path, bytes were unchanged and the asset loaded as `GameObject` — no asset damage observed. External watchers present include the session's `tgrep serve` indexing this checkout, Windows Search, Defender and OneDrive; exact lock holder was not isolated. Details in `meta-errors-findings.md`; product code was not changed for this and tests do not suppress the error.
-- **Not covered here:** B3 list/compact-view screenshots, broader keyboard-focus traversal outside Shift+Arrow/Ctrl+A and the batch view's keyboard-only end-to-end journey remain B3 checks; this checkout's tests did not add CI Unity execution.
-
-## B3 window, paged catalog, Poly Haven and CLI checks (2026-12-23)
-
-All evidence is under `TestResults/bulk-release/b3/`. Unity `6000.6.0f1` / Pipeline `1.0.0`; live Editors and disposable servers were closed by PID and disposable state/assets were removed.
-
-- **Paged catalog against the real Server.** Built `Server/Cargo.toml` locked into disposable `b3/server-target` and served a disposable root/state on loopback port `52020` (never 8787 or `D:\AssetNexus`). 520 tiny OBJ assets were annotated through the admin API (4000-character descriptions and 32 tags) so `/catalog.json` split into 3 pages of 4,193,581 / 4,193,581 / 1,012,316 bytes. `PagedCatalogLiveCheck.cs` verified all 520 assets once with unchanged IDs, found the last-page asset `tiny_0245.obj` by search and CatalogService, archived `tiny_0001.obj` (200 OK) and confirmed it absent after forced Refresh (519 remaining), and batch-imported 3 hosted assets through `BatchImport` with 3 unique outputs and 3 SHA-256/provenance records; result `paged-unity-result.json` (server stopped, port closed, server data removed).
-- **Visual layout.** 28 inspected screenshots `b3-{list,compact,details,annotations,provider-settings,multi-selection,compact-multi-selection}-{normal,narrow}-{dark,light}.png` (1120/680 logical px widths at DPI 2); all 14 Dark and 14 Light captures were re-taken and re-inspected after review fixes (`visual-dark-v2.json`, `visual-light-v2.json`). Each was opened individually; the per-screenshot checklist is in local evidence `report.md` under `TestResults/bulk-release/b3/`. Selected-row contrast uses one fixed palette in all eight focused/unfocused × list/compact × dark/light cases: name 8.66:1, secondary 6.83:1, accent bar 5.30:1 (test asserts ≥4.5:1 from resolved colors, including live focused/unfocused list and compact rows). Fixes: compact cards rebuild existing rows (height 30, row layout, provider ellipsis); selected rows use one fixed high-contrast blue palette (background 31,78,121; white name; light secondary 217,230,242; accent 154,208,255) with a left accent bar even when unfocused and a visible focus border, verified at ≥4.5:1 contrast in tests for both themes; the toolbar wraps all controls inside the minimum window width instead of clipping; description text wraps in narrow details; single/batch import sizes use readable B/KB/MB wording and singular/plural file counts. No clipping or contrast problems remained in the inspected dark/light normal/narrow states.
-- **Keyboard only (real key events).** Drove a live `NexusWorkbench` Editor with OS-level key events (`typing.ps1`, `sendkeys.ps1`/`keyseq.ps1`) and inspected focus/state after each step (`KeyboardFixture.cs`, `KeyboardInspect.cs`; screenshots `keyb-01`..`keyb-15`, annotation focus/save images `keyb-13`..`keyb-15` refreshed after the fixes; `keyb-07-cancel-focus.png` shows the active window's Cancel import blue focus outline while staging, so the earlier concern was a capture/focus issue rather than a missing focus style): Tab to search, type `Alpha`, Tab to Search and Enter (focus stays on Search after results); Tab to list, Down selects, Tab to Variant, Enter/Down/Down/Enter chooses `alternate`; Tab to Import and Enter imports (`Imported 1 file`, focus returns to Import); Slow Remote import focuses `Cancel import` while staging and Enter cancels with focus returning to Import and no output/record; Home/Down/Shift+Down selects several, batch Tab reaches Remove, Enter removes rows with focus moving to the next Remove button and finally to the list in single view; annotations Favorite, Tags (`kbtag`), custom metadata (`note=ok`) and Save were reached and saved by keyboard (`AnnotationStore` showed favorite true/tags/metadata, status `Saved annotations for keyboard:alpha`). Fixes: pending search/refresh is canceled when single or batch import starts with a status line note; single/batch imports move focus to Cancel and restore focus sensibly; batch removal keeps focus in the window; multiline annotation fields move Tab/Shift+Tab to the next/previous focusable field (Save/Add comment) when a real Tab key arrives, while a synthetic tab character is consumed without moving focus; focusing a detail-pane field scrolls the `ScrollView` so focused annotation controls are visible. Window/fixture setup, activation/focus and state inspection used `script eval` (initial SendKeys attempts were lost when another window held foreground); the position/selection variant popup needed slower key steps, but all journey actions were real key events delivered to the focused fixture window.
-- **Live Poly Haven.** 2026-12-23 against `https://api.polyhaven.com`: list **2405 assets (522 models)**, detail `polyhaven:Barrel_01` (CC0-1.0) with **304 variants**; variant `fbx/1k/fbx` declared **5 files / 4,024,268 bytes**. Remote-disabled gate blocked it; after explicit opt-in the smallest reasonable textured model imported to a disposable folder with 1 provenance record covering 5 files (SHA-256 `556ddbad...`); remote setting restored and destination removed (`polyhaven-live-result.json`).
-- **CLI refusals.** Temporarily copied `Package/Samples~/UnityCLI/Editor/AssetExplorerCliCommands.cs` into `Assets/Editor`; `unity recompile` was clean under Pipeline 1.0.0 (the historical constructor mismatch is gone) and discovery listed `asset_explorer search`, `inspect`, `import_asset` (there are no separate `list`/`info` commands; discovery served list and `inspect` served info). Local fixture search found the asset and inspect returned its variants. Refusals all exited 6 with clear messages and left `imports.json`, `Assets/ImportedCatalog` and staging unchanged: remote-disabled (`Remote imports disabled...`), unresolved hosted legacy string dependency (`Unresolved hosted variant: Structured companion paths and URLs are required...`), unprepared local bundle with missing MTL (`Required reference is missing: missing.mtl`), and hosted declared bundle with missing companion at staging (`404 (Not Found)`). Evidence `cli-discovery.json`, `cli-refusals-result.json`, `cli-refusals-summary.json`. Sample and `Assets/Editor` were removed, recompiled clean (`commands: []`), and settings restored in memory (`AllowRemoteImports=true`, hosted URL `http://127.0.0.1:8787/catalog.json`, blank local folder); settings and imports file hashes matched baseline.
-- **Tests and cleanup.** Review-fix focused runs after the final edits: `ExplorerWindowTests` 9/9 (`fix-explorer.xml`), `SelectedAssetImportTests` 18/18 (`fix-SelectedAssetImportTests.xml`), `BatchImportWindowTests` 14/14 (`fix-BatchImportWindowTests.xml`), `BundleWindowLifecycleTests` 9/9 (`fix-BundleWindowLifecycleTests.xml`); earlier B3 focused runs and race logs remain (`final-bundle-lifecycle.xml`, etc.). Final clean full `Example.AssetExplorer.Editor.Tests` assembly: **326/326 passed, 0 failed/skipped/inconclusive** (`final-full-editmode.xml`, 158.56 s, 0 compiler errors/warnings). The immediately preceding run hit the known transient `.meta` write race in 3 unrelated asset-writing tests (`BatchImportWindowTests`, `BlendMaterialBindingTests`, `PolyHavenDependencyTests`) and is kept as `final-full-editmode-meta-race.xml` (323/326); the earlier clean pre-review run is `final-full-editmode-prefix.xml` (323/323). Unity minimum policy verified with the manifest declaring `6000.6` and host `6000.6.0f1`; older versions are unsupported/untested and B4 (Unity 6000.0 matrix) is dropped, not passed. A Unity `6000.0.85f2` install attempt was stopped at elevation (`ELEVATION_CANCELLED`, `unity-install.log`); `6000.0.87f1` dry-run returned `EDITOR_NOT_ENTITLED`; no Unity 6000.0 Editor or installer remains installed/running and nothing was removed. Editor theme restored to Dark, no NexusWorkbench Editor or started server left running, disposable fixtures/destinations/annotations/temp removed, and NexusWorkbench/imports/settings files unchanged.
-
-## Rust service and admin panel checks (2026-12-17)
-
-The optional local Rust service and admin panel have their own locked toolchain and check commands documented in [Server/README.md](../Server/README.md) and [Admin/README.md](../Admin/README.md); final executed gates and counts are recorded in the [implementation record](log-2026-11-15-rust-admin-implementation.md) and local reports under `TestResults/rust-admin/`. Run the Rust gates (`cargo fmt ... --check`, `cargo clippy ... -D warnings`, `cargo build --locked`, `cargo test --locked`) and Admin gates (`npm --prefix Admin run typecheck`, `lint`, `test -- --run`, `build`, `test:capture`, `test:agent-contract`, `test:e2e`) from the workspace root against disposable roots/state; no cloud account or AI vendor is needed. For the Unity host on this GUI machine, full EditMode assembly runs needed `AssetDatabase.DisallowAutoRefresh()` temporarily and restored `AssetDatabase.AllowAutoRefresh()` afterward to avoid the known unrelated `.meta` write race; the batch alternative above remains documented. Platform note: the `#[cfg(unix)]` unreadable-directory test is not compiled/executed on Windows, and this Windows host was the only platform executed.
-
-## T12 hosted FBX bundle test and T10 live Rust-to-Unity smoke (2026-12-17)
-
-`Package/Tests/Editor/HostedFbxBundleTests.cs` (with `Package/Tests/Editor/Fixtures/basic-textured.fbx`) covers a hosted structured-dependency FBX bundle; its focused run passed 1/1 (`TestResults/t12-hosted-fbx-filter.xml`) and the clean full `Example.AssetExplorer.Editor.Tests` assembly passed 210/210 after transient known `.meta` race reruns (`TestResults/t12-editmode-rerun3.xml`). The live T10 evidence passed 49/49 checks against a built Rust server on a disposable loopback port/root/state: structured `/catalog.json` dependencies; exact-byte GET/HEAD for OBJ/MTL/texture (200, matching media types/lengths) and escaping/unindexed rejection (400/404); real Unity `6000.6.0f1` Explorer-window import twice through `HostedJsonProvider`/`AssetImportService` with URP/Lit material binding, unique output folders and per-file SHA-256 provenance; live admin annotation edit plus window Refresh picking up refreshed metadata; corrupt-annotation reload recovering the valid `.bak` while preserving corrupt evidence; and cleanup that restored host settings, stopped the server, closed Unity, removed disposable assets/temp and left `git status --short NexusWorkbench` unchanged. Raw summary, console log, script and helper source are `TestResults/t10-live-smoke-summary.json`, `TestResults/t10-live-smoke-console.log`, `TestResults/t10-live-smoke.py` and `TestResults/T10LiveBundleSmoke.cs`. These runs close the earlier open T01 manual companion HTTP loopback bytes check, T03 corrupt-annotation reload smoke, C02 live Refresh workflow and C04 live textured OBJ import UI smoke; manual Explorer Light/Dark theme, keyboard navigation and view-mode checks, live Poly Haven compatibility, CLI rejection-path toggles, naming/licensing decisions and the Unity `6000.0` minimum-version matrix remain unverified.
-
-## Uploaded model companion bundles (2026-12-18)
-
-Phase 5 (U1-U5) upload/store/serve/viewer work and the Unity FBX fallback were verified with these commands and evidence:
-
-- **Rust/Server (re-run 2026-12-18):** `cargo fmt --manifest-path Server/Cargo.toml -- --check` exit 0; `cargo clippy --manifest-path Server/Cargo.toml --locked --all-targets -- -D warnings` exit 0; `cargo build --manifest-path Server/Cargo.toml --locked` exit 0; `cargo test --manifest-path Server/Cargo.toml --locked` **99 passed, 0 failed, 0 ignored**. Bundle upload tests cover one `file` plus optional `companion` parts for `.obj/.fbx`, <=64 files / 150 MiB aggregate caps, companion extension/relative-path/duplicate validation, hidden `uploads/.companions/{id}/` storage and `asset_companions` rows, public companion manifest/bytes routes with traversal rejection, `/catalog.json` structured dependencies for uploaded bundles, and unchanged scanned FBX (`["unverified-companions"]`) / scanned OBJ behavior.
-- **Admin (re-run 2026-12-18):** `npm --prefix Admin run typecheck` and `lint` exit 0; `npm --prefix Admin run test -- --run` **3 files / 14 tests passed**; `npm --prefix Admin run build` exit 0 (upstream Radix `use client` warnings only); `npm --prefix Admin run test:agent-contract` **1/1** (OpenAPI companion routes and generated TS in sync); `npm --prefix Admin run test:capture` **8/8**; `npm --prefix Admin run test:e2e` **44/44 passed** (includes `add-asset.spec.ts`, `viewer.spec.ts` companion/role-fallback and capture-worker allowlist cases).
-- **Unity EditMode (recorded 2026-12-17, not re-run 2026-12-18):** focused `BundleMaterialBindingTests` **8/8** (`TestResults/u5-focused-editmode.xml`) covers the FBX unique-diffuse fallback (`texture_0_base_color.png`, replay), ambiguous diffuse candidates and non-diffuse-only companions failing closed; full `Example.AssetExplorer.Editor.Tests` **214/214** (`TestResults/u5-full-editmode.xml`).
-- **Live Aegis upload (U4):** `TestResults/dashboard-demo/aegis-textured-front.png` and `aegis-textured-isometric.png` show the textured browser preview; a 2026-12-18 loopback re-check of demo server `127.0.0.1:8787` (PID 39772) confirmed `/catalog.json` 200 (8 assets), structured companions for asset `1f127da6-a4d9-44e8-836f-9096e727f196`, `GET /files/{id}/companions` 200 with four items, and `HEAD .../companions/texture_0_base_color.png` 200 `image/png` length `5283214`. Scanned FBX entries retained `["unverified-companions"]` and scanned `crate.obj` retained structured OBJ companions.
-
-Remaining limitations: browser OBJ/MTL material rendering is still the neutral fallback; Add asset companion selection is flat multi-file; Unity embedded material binding is session-cached (hard model reimport resets it); an untracked imported Aegis copy remains under `NexusWorkbench/Assets/ImportedCatalog/Aegis-Rail-Artilleryfbx_6b660e0b065a453cb1c670ae834e5963/` from the live check. Earlier open gates (Explorer Light/Dark and keyboard manual checks, live Poly Haven compatibility, CLI rejection-path toggles, Unity `6000.0` minimum-version matrix, naming/licensing decisions) remain unverified.
-
-
-## `.blend` model support verification (2026-12-18)
-
-Verification for the `.blend` feature (B01–B11 in `tasks/todo.md`) was executed on 2026-12-18 on this Windows machine with Unity `6000.6.0f1`, Pipeline `1.0.0`, installed Blender **5.2.3 LTS** (`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`) and secondary installed Blender **5.0.0** (`...\Blender 5.0\blender.exe`). Script and fixture hashes used by the evidence:
-
-- `Package/Editor/Import/Blender/blend_inspect.py` SHA-256: `a7eaf252a625d1aa79f022582fa8b73c5760d4d4889ff81a5bd76fa5731dcf20`
-- `Package/Editor/Import/Blender/blend_export.py` (profile `unity-fbx-v1`, exporter `1.0.0`) SHA-256: `4dfee4402f02e7e63c0a78f4c727f0fd4ab3f863eeeb40fb216a72dba401af3c`
-- Fixtures: `basic-textured.blend` `85c307b58bc6d169f36fea86b8f18a3fd17e0d224a1613b4bc6b75b8b7b22847`; `external-textured/external-textured.blend` `c6fde16787b2ecfb4340f535326fda473d3490cbc84b71748691fa56e4ffb1d4`; `external-textured/textures/base_color.png` `5d318ee6d996ef5bb87eaa712e51adfc32506c06a6da99a5136f1aa9282024b8`. Fixture generation steps are in `Package/Tests/Editor/Fixtures/blender/README.md`.
-
-### Focused Unity EditMode tests
-
-Run from the workspace root with `unity command --project-path NexusWorkbench test run --mode editor --filter <name> --async-tests true --format json` and polling `unity command --project-path NexusWorkbench test status --format json` to completion (results under ignored `TestResults/`):
-
-| Focused filter | Result | Evidence |
-|---|---|---|
-| `BlenderToolchainTests` | **18 passed, 0 failed/skipped** | `TestResults/b01-toolchain-tests.json` |
-| `BlendImportPlanTests` | **7 passed** | `TestResults/b02-blend-import-plan.json` |
-| `ImportPlanTests` / `HostedDependencyTests` / `SelectedAssetImportTests` | **36 / 12 / 15 passed** | `TestResults/b02-ImportPlanTests.json`, `TestResults/b02-HostedDependencyTests.json`, `TestResults/b06-SelectedAssetImportTests.json` |
-| `BlendDependencyResolverTests` | **8 passed** (includes real-Blender fixture inspection) | `TestResults/b03-blend-dependency-resolver.json`; `TestResults/blender-b03-real-evidence.json` |
-| `BlenderExportFixtureTests` | **2 passed** (real Blender 5.2.3 LTS + 5.0.0 exports and failure cases) | `TestResults/b04-blender-export-fixture.json`; `TestResults/blender-b04-real-evidence.json` |
-| `BlenderModelConverterTests` | **26 passed** | `TestResults/b05-blender-model-converter.json` |
-| `BlendImportWorkflowTests` | **5 passed** | `TestResults/b06-blend-import-workflow.json` |
-| `BundleCommitTests` / `HostedFbxBundleTests` / `ImportRecordStoreTests` / `SelectedAssetImportTests` | **11 / 1 / 11 / 15 passed** | `TestResults/b06-BundleCommitTests.json`, `TestResults/b06-HostedFbxBundleTests.json`, `TestResults/b06-ImportRecordStoreTests.json`, `TestResults/b06-SelectedAssetImportTests.json` |
-| `BlendMaterialBindingTests` / `BundleMaterialBindingTests` | **2 / 8 passed** | `TestResults/b07-blend-material-binding.json`, `TestResults/b07-BundleMaterialBindingTests.json`; `TestResults/blender-b07-binding-evidence.json`, `TestResults/blend-verified.png` |
-
-### Full assemblies, compile and CLI sample
-
-- `unity command --project-path NexusWorkbench script recompile` / `script recompile_status`: clean (`failed:false`, `errors:[]`, `compilationFailed:false`).
-- Full `Example.AssetExplorer.Editor.Tests` assembly in `NexusWorkbench` (`unity command --project-path NexusWorkbench test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json` + status poll): final clean run **282 total, 282 passed, 0 failed, 0 skipped, 0 inconclusive** (127.73 s) — `TestResults/c02-full-editmode-clean2.json`. Earlier runs hit the pre-existing transient `.meta` write race (281/282 and 280/282); a temporary `AssetDatabase.DisallowAutoRefresh()` experiment was restored and the Editor restarted before the clean run. On 2026-12-18 that mitigation did not eliminate the transient race and the restored `AllowAutoRefresh` left an assertion state until restart; the accepted run was without it.
-- Base package without `com.unity.pipeline`: `unity test TestResults/T05PipelineFreeHost --mode EditMode --filter Example.AssetExplorer.Editor.Tests --output TestResults/c02-pipeline-free.xml --timeout 900` — **282 total, 282 passed, 0 failed, 0 skipped** (126.9 s). That disposable host references only `com.unity.test-framework` + `com.example.asset-explorer` (no Pipeline/URP) and compiled the updated base package/tests.
-- Optional CLI sample: copied `Package/Samples~/UnityCLI/Editor/AssetExplorerCliCommands.cs` into a temporary `Assets/__NexusCliSampleCheck`, `script recompile` clean and `unity command --project-path NexusWorkbench --query asset_explorer --format json` discovered `asset_explorer search`, `asset_explorer inspect`, `asset_explorer import_asset`; the temporary folder was deleted and recompile returned clean/`up_to_date` — `TestResults/b06-cli-sample-discovery.json`. CLI `.blend` import/rejection paths were not separately toggled through `unity command` (shared prepared API is covered by tests/helper).
-- B01 settings check via `script eval` (with settings backup restored byte-identical): missing executable reported `Blender unavailable: Blender executable not found ...`; blank path auto-detected `Blender 5.2.3` — `TestResults/b01-manual-blender-settings.json`. No literal Provider-settings GUI click was performed.
-
-### Live `.blend` verification (local + hosted/Rust-served)
-
-Script/helper/evidence: `TestResults/b11-live-blend-smoke.py`, `TestResults/B11LiveBlendSmoke.cs`, `TestResults/b11-live-blend/summary.json`, `TestResults/b11-live-blend/unity-live-result.json`, `TestResults/b11-live-blend/unity-live-envelope.json`, `TestResults/b11-live-blend/toolchain.json`. The Python smoke started the built `Server/target/debug/asset-nexus-server.exe` on a disposable IPv4 loopback port/root/state with an outside-root admin token, uploaded the external `.blend` + declared image companion `textures/base_color.png` through the authenticated multipart API, and ran `B11LiveBlendSmoke.Run` in the live `NexusWorkbench` Unity Editor via `unity command script run --file ../TestResults/B11LiveBlendSmoke.cs --entry B11LiveBlendSmoke.Run ...`. All **42 checks passed**; the helper used `LocalFolderProvider`/prepared `AssetImportService` for the local packed fixture (twice) and `HostedJsonProvider`/prepared `AssetImportService` for the hosted uploaded bundle (a live UI-window click smoke was not repeated; the window and helper share the prepared API and window plumbing was previously exercised by T10).
-
-Verified results:
-
-- **Local packed fixture:** imported twice through `PrepareAsync` → `StagePreparedAsync` (real Blender inspect/export) → `CompleteImport`; distinct unique folders, 4 converted outputs (FBX + base/normal/metallic-smoothness PNGs), bounds `(2.0, 0.5, 1.0)` proving Blender Z-up → Unity Y-up and scale, URP/Lit material with `_BaseMap`/`_MainTex`, `_BumpMap` + `_NORMALMAP`, `_MetallicGlossMap` + `_METALLICSPECGLOSSMAP`/`_Metallic`/`_Smoothness`, normal `TextureImporterType.NormalMap` + sRGB false, metallic-smoothness sRGB false, model importer Local/InPrefab/ImportViaMaterialDescription, two additive provenance records with `Conversion` source path/SHA-256 (`85c307...`), Blender 5.2.3, profile `unity-fbx-v1`, script SHA-256, output mapping and material maps; original source `.blend` path/bytes unchanged; no raw `.blend` under the destination. B07 test additionally rendered the URP surface (`redPixels: 12800`, `TestResults/blend-verified.png`).
-- **Hosted/Rust-served uploaded bundle:** `/catalog.json` exposed the uploaded `.blend` as `model` with structured dependency `{path:"textures/base_color.png", url:"files/{id}/companions/textures/base_color.png", sizeBytes:188}`; scanned `.blend` was indexed as `model`, omitted dependencies, and returned exact bytes; `GET/HEAD /files/{id}.blend` returned exact original bytes/headers; companion GET/HEAD returned exact image bytes/media type; escaping companion path was rejected (400/404, no outside bytes); stored `uploads/{id}.blend` and `uploads/.companions/{id}/textures/base_color.png` stayed exact; no server `.fbx` output. The Unity helper confirmed remote-disabled blocking, authorized opt-in, staged paths `{id}.blend` + `textures/base_color.png`, real Blender conversion to `{id}.fbx`, `ExternalMaterial` base-color binding to `textures/ExternalMaterial_baseColor.png` with exact companion bytes, bounds `(2.0, 0.5, 1.0)`, provenance `Conversion.SourceSha256` = uploaded original `.blend` SHA-256 (`c6fde167...`) and original `SourceUrl` = `/files/{id}.blend`; server storage remained unchanged after the import.
-- **Cleanup/residuals:** summary records `serverStopped: true`, `serverPortClosed: true`, `disposableTempRemoved: true`, `hostSettingsRestored: true`, `gitStatusNexusWorkbenchUnchanged: true`, `leftoverSmokeAssets: []`; helper removed its disposable `Assets/__B11LiveBlendSmoke_*` destination and restored provenance bytes; no residual `Library/AssetExplorer` job/staging/scope directories. The pre-existing running Editor instance was left running as found.
-
-### Server/Admin `.blend` gates (Worker B C03 evidence, cited)
-
-`.blend` Server/Admin work (B08–B10) was executed by Worker B on the same working tree and is recorded in `TestResults/c03-server-admin-blend/report.md` with raw logs in `TestResults/c03-server-admin-blend/`: `cargo fmt --check` exit 0, `cargo clippy --locked --all-targets -- -D warnings` exit 0, `cargo build --locked` exit 0, `cargo test --locked` **102 passed / 0 failed / 0 ignored** (`04-rust-test.log`); Admin `typecheck`/`lint`/`build` exit 0, `test -- --run` **3 files / 15 passed**, `test:agent-contract` **1/1**, `test:capture` **8/8**, `test:e2e` **46/46** (`05`–`11` logs); disposable loopback dashboard/live check `TestResults/c03-server-admin-blend/live-check.mjs` / `live-check-result.json` (24 checks: `.blend` upload, placeholder, original download `/files/{id}.blend`, structured catalog dependency, companion exact bytes, scanned `.blend` omission, capture `422 UNSUPPORTED_CAPTURE`, loopback-only requests, cleanup) and screenshot `live-dashboard-blend-placeholder.png`. These Rust/Admin gates were not re-run by B11; they are cited from the same tree's Worker B evidence.
-
-### `.blend` confirmed limitations and open gates
-
-- Real Blender execution is verified only on this Windows machine with Blender **5.2.3 LTS** and **5.0.0**; other OSes, Blender 4.2–4.x, Blender 6.x, and the Unity `6000.0` minimum-version matrix remain unverified. The accepted toolchain range is 4.2–5.x; 6.x is rejected.
-- Rig/skinned-mesh/animation parity is unverified (`bake_anim=False` static profile; armatures/empties are exported but not animated-verified). Optional `occlusion` map role is implemented in the manifest/exporter/binder contract but is not exercised by the committed fixtures or live evidence; only packed base/normal/metallic-smoothness (local) and external base-color (hosted) were executed.
-- Manual Explorer Light/Dark theme, keyboard navigation, view-mode, Provider-settings literal GUI click, and live visual `.blend` model inspection in the window were not performed; live `.blend` import was verified via the shared prepared API helper. Live Poly Haven compatibility, CLI rejection-path toggles, public naming/licensing decisions and the Unity `6000.0` matrix remain open.
-- Committed `.blend` fixtures under `Package/Tests/Editor/Fixtures/blender/` are imported by Unity as model assets with Unity-generated adjacent `.meta` files; preserve those GUIDs and do not hand-edit generated metadata. Historical `.meta` write races in asset-writing tests remain a known unrelated flakiness; the final 282/282 run above is the accepted evidence.
+- [Testing history](log-2026-12-23-testing-history.md): archived previous Testing.md content and dated check details.
+- [Current state history](log-2026-12-23-current-state-history.md), [DeliveryPlan history](log-2026-12-23-delivery-plan-history.md), [Package README history](log-2026-12-23-package-readme-history.md), [root README history](log-2026-12-23-root-readme-history.md), [`.meta` write probe](log-2026-12-23-meta-write-probe.md).
+- Existing session logs: `Docs/log-2026-11-14-*.md`, `Docs/log-2026-11-15-*.md`.

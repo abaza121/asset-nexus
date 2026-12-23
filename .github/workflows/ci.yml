@@ -126,7 +126,10 @@ jobs:
       - name: Install Playwright Chromium
         run: npm --prefix Admin exec -- playwright install chromium
 
-      # Unit, contract and browser tests all start the debug server with the built UI,
+      - name: Check Playwright shards match full test list
+        run: node .github/scripts/check-playwright-shards.mjs
+
+      # Unit, contract and capture tests all start the debug server with the built UI,
       # so both builds come before any test.
       - name: Build server
         run: cargo build --manifest-path Server/Cargo.toml --locked
@@ -151,9 +154,6 @@ jobs:
       - name: Capture tests
         run: npm --prefix Admin run test:capture 2>&1 | tee ci-logs/admin-capture.log
 
-      - name: End-to-end tests
-        run: npm --prefix Admin run test:e2e 2>&1 | tee ci-logs/admin-e2e.log
-
       # Only logs and Playwright output are uploaded. Token files and server state live in the
       # runner's temporary folder and are never listed here. Traces and failure logs do record the
       # fixture tokens in request headers, so they are overwritten first; no redaction, no upload.
@@ -167,6 +167,85 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: admin-test-results-${{ github.run_attempt }}
+          path: |
+            ci-logs/
+            Admin/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  admin-browser:
+    name: Admin browser shard ${{ matrix.shard }}/2
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version | grep -F "rustc $RUST_VERSION "
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Server/target
+          key: admin-${{ runner.os }}-rust-${{ env.RUST_VERSION }}-${{ hashFiles('Server/Cargo.lock') }}
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Admin/package-lock.json
+
+      - name: Install npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(node --version)" = "v$NODE_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
+
+      - name: Install Admin dependencies
+        run: npm --prefix Admin ci --ignore-scripts
+
+      - name: Install Playwright Chromium
+        run: npm --prefix Admin exec -- playwright install chromium
+
+      - name: Build server
+        run: cargo build --manifest-path Server/Cargo.toml --locked
+
+      - name: Build UI
+        run: npm --prefix Admin run build
+
+      - name: End-to-end tests shard ${{ matrix.shard }}/2
+        run: |
+          mkdir -p ci-logs
+          npm --prefix Admin run test:e2e -- --shard=${{ matrix.shard }}/2 2>&1 | tee ci-logs/admin-e2e-shard-${{ matrix.shard }}.log
+
+      # Only logs and Playwright output are uploaded. Token files and server state live in the
+      # runner's temporary folder and are never listed here. Traces and failure logs do record the
+      # fixture tokens in request headers, so they are overwritten first; no redaction, no upload.
+      - name: Redact secrets from test results and traces
+        id: redact
+        if: failure()
+        run: python -I .github/scripts/redact-artifacts.py ci-logs Admin/test-results
+
+      - name: Upload test results and traces
+        if: failure() && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-e2e-results-shard-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
             ci-logs/
             Admin/test-results/

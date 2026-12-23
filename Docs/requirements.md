@@ -75,7 +75,7 @@ Cloud/team sync, authenticated providers, scraping the Unity Asset Store, arbitr
 
 | Risk | Response / decision |
 |---|---|
-| Package newly wired by machine-specific path; no verified compilation or test suite | First delivery gate: verify installation/compile, then establish EditMode fixtures |
+| Package and tests | `NexusWorkbench` uses portable `file:../../Package`; Unity 6000.6 (tested 6000.6.0f1) EditMode suite is local and passing; keep tests updated with changes |
 | Data loss or orphaned annotations | Recovery tests, schema/migration plan, stable identity research before shared storage |
 | Catalog failure mistaken for zero matches | Preserve provider diagnostics and test partial failures |
 | Untrusted URLs/media and incomplete dependencies | Retain conservative import policy; strengthen validation before broad distribution |
