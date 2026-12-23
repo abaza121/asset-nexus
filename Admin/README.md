@@ -135,7 +135,7 @@ Worker evidence is written under the server state directory, never into the asse
 - **Refresh review.** Refresh review asks only when there are unsaved edits. After confirmation it reloads the suggestion, asset and annotation, then rebuilds the form from the fresh values.
 - **Unknown licenses.** Assets keep `license: "unknown"` unless an explicit contract changes it. Local availability and reviewed tags are not license verification.
 - **AI is opt-in and local by default.** The server and built dashboard bundle configure or call no cloud account, model key, or inference service. External agents may submit drafts through the local authenticated API. The reference `Server/examples/annotate.ts` submits supplied tags only for review plumbing and performs no model inference. The capture worker produces screenshots, not captions. Only the separately invoked `Admin/tools/auto-tag.ts` CLI calls a model. It defaults to LM Studio on loopback; Anthropic is explicit with `--provider anthropic` and requires `--consent-send-images`.
-- **AI live runs.** First live LM Studio run (2026-12-23): 1 of 6 assets succeeded; a second run is pending. No live Anthropic run was done. Tests use a fake model, a local fake LM Studio HTTP server, or a local fake Anthropic HTTP endpoint.
+- **AI live runs.** Live LM Studio runs with `qwen/qwen3-vl-4b` (2026-12-23): the first run tagged 1 of 6 sample assets; after the tag limits were added, the second run tagged 6 of 6 in 33 seconds. No live Anthropic run was done. Tests use a fake model, a local fake LM Studio HTTP server, or a local fake Anthropic HTTP endpoint.
 - **Uploaded model companions.** Add asset keeps the primary file input and adds an optional flat multi-file companion picker for `.obj`/`.fbx`/`.blend` primaries. Companion extensions are `png/jpg/jpeg/tga` for all three, plus `mtl` only for `.obj`, with count and aggregate size checked. Retained intent survives cancel/retry with the same idempotency key.
 - **Companion upload and preview.** Upload sends one `file` plus `companion` multipart parts. The viewer fetches only declared same-origin `/files/{id}/companions` entries. It maps FBX texture references by path/basename, then falls back deterministically to unique role-matched uploaded images (base color/normal/roughness/metallic). OBJ browser preview remains the neutral fallback.
 - **`.blend` assets.** `.blend` shows an explicit neutral placeholder with no client-side parsing or external fetch. The original-file download is `/files/{id}.blend`. Browser capture is disabled with an explicit message, and the server rejects capture with `422 UNSUPPORTED_CAPTURE`. Original `.blend` bytes stay unchanged on the server for download/edit/re-upload or rescan. Capture workers allowlist only the job asset's companion paths.
@@ -293,7 +293,7 @@ node --import ./Admin/node_modules/tsx/dist/loader.mjs Admin/scripts/lmstudio-li
 Optional flags: `--model NAME` and `--model-server URL`.
 The script creates its own disposable server/root/state with 6 varied assets: a tracked self-authored textured crate OBJ (with MTL and diffuse texture), a self-authored FBX, images, and a generated pyramid OBJ. It starts a capture worker, runs the auto-tag tool with a temporary state file, prints the suggested tags and time per asset, exits non-zero if any asset failed, and removes only its temporary server/worker/library.
 It never starts LM Studio or runs `lms`, never downloads or loads a model, and never prints tokens.
-It needs the built debug server, built `Admin/dist/`, and Playwright Chromium. First live run on 2026-12-23: 1 of 6 assets succeeded; a second run is pending.
+It needs the built debug server, built `Admin/dist/`, and Playwright Chromium. Live runs on 2026-12-23: 1 of 6 assets succeeded before the tag limits, 6 of 6 after them.
 
 ### Known limits of the default model
 
@@ -302,4 +302,5 @@ Facts from the user's runs with `qwen/qwen3-vl-4b` on 2026-12-23:
 - About 1 second per direct request after loading.
 - Confidence was 0.95 to 0.98 for every picture, including plain colours, so confidence does not help sort suggestions.
 - It called a wheeled vehicle "tracked" and read "Demo crate" as "democratic".
+- OBJ screenshots use the dashboard's neutral material without MTL textures, so colour and material tags for OBJ assets describe the neutral render (often "beige"), not the real asset.
 - Check each suggestion before accepting it.
