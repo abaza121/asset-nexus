@@ -1,0 +1,1 @@
+CREATE TABLE rescans (id TEXT PRIMARY KEY, status TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, error_code TEXT);
