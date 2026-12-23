@@ -254,6 +254,17 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
+        public void BatchImportUsesDefaultProvenanceStoreWhenWindowHasNoOverride()
+        {
+            Set("importRecordStore", null);
+            var store = (ImportRecordStore)typeof(AssetExplorerWindow)
+                .GetMethod("ResolveImportRecordStore", Fields).Invoke(window, null);
+            Assert.That(store, Is.Not.Null);
+            var path = (string)typeof(ImportRecordStore).GetField("path", Fields).GetValue(store);
+            Assert.That(path.Replace('\\', '/'), Does.EndWith("ProjectSettings/AssetExplorer/imports.json"));
+        }
+
+        [Test]
         public void MoreThanFiftyAssetsShowsLimitMessageAndDisablesImport()
         {
             var many = Enumerable.Range(0, 51)

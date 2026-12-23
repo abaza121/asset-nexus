@@ -743,6 +743,12 @@ namespace Example.AssetExplorer
             descriptionLabel.style.whiteSpace = WhiteSpace.Normal;
             detailPane.Add(descriptionLabel);
             detailPane.Add(new Label($"ID: {asset.GlobalId}\nType: {asset.AssetType}\nLicense: {asset.LicenseId}"));
+            if (asset.Tags != null && asset.Tags.Count > 0)
+            {
+                var providerTags = new Label("Provider tags: " + string.Join(", ", asset.Tags)) { name = "providerTags" };
+                providerTags.style.whiteSpace = WhiteSpace.Normal;
+                detailPane.Add(providerTags);
+            }
             BuildImportControls(asset, ct);
             var preview = new Image { scaleMode = ScaleMode.ScaleToFit, style = { height = 145, marginTop = 8, marginBottom = 8 } };
             detailPane.Add(preview);
@@ -1363,13 +1369,18 @@ namespace Example.AssetExplorer
             }
         }
 
+        private ImportRecordStore ResolveImportRecordStore()
+        {
+            return importRecordStore ?? new ImportRecordStore(Path.Combine(Path.GetDirectoryName(Application.dataPath), "ProjectSettings/AssetExplorer/imports.json"));
+        }
+
         private async Task RunBatchImportAsync(BatchImport batch, CancellationToken token)
         {
             if (CancelPendingSearchForImport() && statusLabel != null)
                 statusLabel.text = "Pending search canceled when batch import started.";
             try
             {
-                var summary = await batch.ImportAsync(importDestination, importRecordStore, token, (item, progress) =>
+                var summary = await batch.ImportAsync(importDestination, ResolveImportRecordStore(), token, (item, progress) =>
                 {
                     if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch) || batchStatusLabel == null) return;
                     batchStatusLabel.text = "Importing " + item.Asset.Name + ": " + (progress.Phase == "Converting"

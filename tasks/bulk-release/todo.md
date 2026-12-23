@@ -84,8 +84,10 @@ A5 evidence (2026-12-23, logs and `auto-tag-review.png` in `TestResults/bulk-rel
 ## Finish
 
 ### F1 End-to-end check and documentation
-- [ ] On a disposable server: bulk add a nested folder, tag and capture several assets, archive one, then batch import the rest in Unity through a paged catalog. The archived asset is absent.
-- [ ] READMEs, CurrentState, DeliveryPlan, Testing and requirements match what was built and tested. Broken links to the removed `tasks/rust-admin/` files are fixed.
+- [x] On a disposable server: bulk add a nested folder, tag and capture several assets, archive one, then batch import the rest in Unity through a paged catalog. The archived asset is absent.
+- [x] READMEs, CurrentState, DeliveryPlan, Testing and requirements match what was built and tested. Broken links to the removed `tasks/rust-admin/` files are fixed.
+
+F1 evidence (2026-12-23; local evidence under `TestResults/f1c/`): the Server handover library exposed 206 active assets over 2 pages with `swatch.png` archived; Unity's hosted provider and real window loaded all 206 unique active assets once and showed `swatch.png` absent. Dashboard tags `journey, handover` were visible in details for `supply_crate.obj`, `rail_crate.fbx` and `icon.png`; a real-window batch import with remote imports explicitly enabled imported all three (7 files) into unique output folders with URP/Lit OBJ/FBX material/texture bindings and per-file provenance SHA-256 matching the server files. Archiving `picture.png` and Refresh dropped 206 to 205; restoring it and Refresh returned 206; the finished-batch screenshot was inspected. F1c added provider-tag display and default batch provenance-store regressions; final full EditMode run from a short-path copy passed 328/328 (0 `.meta` errors); relative link check passed for all 59 Markdown files.
 
 ### F2 Release decisions
 - [ ] **R1 (user):** public name and package ID, code license, supported platforms.

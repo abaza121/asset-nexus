@@ -60,7 +60,7 @@ Omit `-quit`; the inspected Test Framework SettingsBuilder warns it prevents com
 
 Focused suites can be run with the same command plus `-testFilter <name>` (or with `unity command ... --filter <name>` and status polling). Useful filters include `ExplorerWindowTests`, `SelectedAssetImportTests`, `BatchImportWindowTests`, `BundleWindowLifecycleTests`, `BlenderToolchainTests`, `BlendImportPlanTests`, `BlendDependencyResolverTests`, `BlenderExportFixtureTests`, `BlenderModelConverterTests`, `BlendImportWorkflowTests`, `BlendMaterialBindingTests`, `BundleCommitTests`, `HostedPaginationTests` and `CatalogRefreshTests`.
 
-The `.meta` write failure (`Cannot open file ... .meta for write`) is intermittent in asset-writing tests. Keep that run and repeat; product code and tests do not hide it. The 2026-12-23 watcher comparison counted 5 error lines in 3 workspace runs versus 0 in 3 alternated runs of a temp copy; see [the probe log](log-2026-12-23-meta-write-probe.md).
+The `.meta` write failure (`Cannot open file ... .meta for write`) is intermittent in asset-writing tests. Keep that run and repeat; product code and tests do not hide it. The 2026-12-23 watcher comparison counted 5 error lines in 3 workspace runs versus 0 in 3 alternated runs of a temp copy; see [the probe log](log-2026-12-23-meta-write-probe.md). When the error appears, run the suite from a copy of `NexusWorkbench` (with `Library` and sibling `Package`) in a new short-path folder outside the workspace, as in the probe log; do not run copies and the workspace Editor at the same time.
 
 ## Manual and live checks
 
@@ -84,11 +84,12 @@ Enter Play Mode only to confirm the Editor-only assembly adds no player dependen
 |---|---|---|
 | Server Rust gates (`fmt`, `clippy`, `build`, `test --locked`) | Pass; 119 tests passed, 0 failed (A5 record in `tasks/bulk-release/todo.md`) | 2026-12-23 |
 | Admin `typecheck`, `lint`, `build` | Pass (A5 record) | 2026-12-23 |
-| Admin unit tests (`vitest run`) | 112 passed (A5 record) | 2026-12-23 |
+| Admin unit tests (`vitest run`) | 112 passed (A5/F1a record) | 2026-12-23 |
 | Admin agent-contract | 1 passed (A5 record) | 2026-12-23 |
 | Admin capture tests | 8 passed (A5 record) | 2026-12-23 |
-| Admin Playwright browser suite | 85 passed in the full run (A5 record); local `--list` shard partition: 43 + 42 = 85 (F1b) | 2026-12-23 |
-| Unity EditMode full `Example.AssetExplorer.Editor.Tests` | 326 passed, 0 failed/skipped/inconclusive, 0 compiler warnings/errors; 158.56 s (`final-full-editmode.xml`). Prior transient `.meta` race run kept: 323/326. | 2026-12-23 |
+| Admin Playwright browser suite | 91 tests in two parts: shard 1/2 = 57, shard 2/2 = 34 (57 + 34 = 91; F1c shard check) | 2026-12-23 |
+| Unity EditMode full `Example.AssetExplorer.Editor.Tests` | 328 passed, 0 failed/skipped/inconclusive, 161.4 s from a short-path copy (`final-full-from-copy.xml`), 0 `.meta` error lines; 2 pre-existing CS1998 async warnings in test files. | 2026-12-23 |
+| F1c live Unity journey (disposable handover library) | 206 active assets over 2 pages, unique, swatch.png absent; dashboard tags visible on supply_crate.obj, rail_crate.fbx and icon.png; real-window 3-asset batch import (7 files) with server SHA-256 provenance and URP/Lit OBJ/FBX materials/textures; archive/restore + Refresh 206→205→206; finished-batch screenshot inspected | 2026-12-23 |
 | B3 focused Unity suites | `ExplorerWindowTests` 9/9, `SelectedAssetImportTests` 18/18, `BatchImportWindowTests` 14/14, `BundleWindowLifecycleTests` 9/9 | 2026-12-23 |
 | B3 light/dark/narrow visual layout and keyboard journey | 28 screenshots inspected; 15 keyboard screenshots; fixes covered by tests | 2026-12-23 |
 | B3 live paged catalog | 520 assets over 3 pages, refresh/archive/search, 3-asset batch import with provenance | 2026-12-23 |

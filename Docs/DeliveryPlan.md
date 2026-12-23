@@ -11,15 +11,15 @@ Updated 2026-12-23. This page lists what is done and what remains open. Commands
 - **Optional Rust service and React Admin:** loopback-only catalog, uploads, companion bundles, annotations/history, human review, capture jobs/worker, archive/restore/delete, paged `/catalog.json`, grid/list library, bulk add folder, bulk tag/capture/archive and the opt-in AI auto-tag tool (fake-model tests).
 - **CI (B1):** `.github/workflows/ci.yml` runs Server gates, Admin gates and two parallel Playwright browser shards. Shard partition is checked against `playwright test --list`.
 - **Minimum Unity decision (B4):** package minimum is Unity `6000.6`, tested on `6000.6.0f1`. Older versions are unsupported and untested. The former Unity 6000.0 matrix was dropped by user decision, not passed by a test.
+- **End-to-end journey (F1):** disposable Server handover library (206 active assets over two pages) loaded in the real Unity window; dashboard tags visible; three-asset batch import verified OBJ/FBX materials, textures and server SHA-256 provenance; archive/restore visible after Refresh; screenshot inspected; documentation and links updated.
 
 ## Open
 
-- **F1 end-to-end journey:** the Unity half runs after the Server half is merged. Then do the final documentation and link check.
 - **F2 / R1 release decisions (user):** public package name and ID, code license and notices, supported platforms and release channel. The current `com.example.asset-explorer` identity is provisional.
 - **A5 live AI auto-tag run:** requires provider credentials and explicit approval; tests use a fake model.
 - **NFR-04 performance benchmark:** warm local search of 10,000 files and cancellation latency have not been measured; local scans and final import steps can still block.
 - **Unity tests in CI:** optional; needs a licensed Unity runner, matching Editor and Blender installs.
-- **`.meta` write error:** intermittent in asset-writing Unity tests. The 2026-12-23 probe logged 5 errors in 3 workspace runs and 0 in 3 temp-copy runs; see the [probe log](log-2026-12-23-meta-write-probe.md). Cause is not isolated; keep the race run and repeat.
+- **`.meta` write error:** intermittent in asset-writing Unity tests. The probe showed errors only in the normal workspace folder (5 error lines in 3 runs) and none in a short-path temp copy (0 in 3 runs); cause unknown ([probe log](log-2026-12-23-meta-write-probe.md)). When it appears, rerun from a short-path copy outside the workspace.
 - **Not performed:** literal Provider-settings GUI click, live visual `.blend` window inspection.
 - **Deferred beyond V1:** rename/move identity migration, LAN/TLS/cloud or authenticated provider access, general PBR/FBX companion discovery, crash recovery, hard process-memory isolation, archive/executable import, folder watching and persistent local index.
 - **Unity support:** no work is planned for Unity versions older than 6000.6.

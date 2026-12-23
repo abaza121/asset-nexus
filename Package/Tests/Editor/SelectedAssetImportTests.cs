@@ -124,6 +124,18 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
+        public void ProviderTagsAreVisibleInDetails()
+        {
+            var asset = Asset(new AssetVariant { Id = "original", LocalPath = sourcePath });
+            asset.Tags = new List<string> { "journey", "handover" };
+            Select(asset);
+            var tags = details.Q<Label>("providerTags");
+            Assert.That(tags, Is.Not.Null, "Provider tags must be visible in details.");
+            Assert.That(tags.text, Is.EqualTo("Provider tags: journey, handover"));
+            Assert.That(tags.style.whiteSpace.value, Is.EqualTo(WhiteSpace.Normal));
+        }
+
+        [Test]
         public async Task SingleImportReviewUsesReadableSizesAndSingularFileWording()
         {
             const long declared = 12L * 1024 * 1024;

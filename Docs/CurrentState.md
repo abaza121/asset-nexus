@@ -14,9 +14,9 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 
 ### Unity package
 
-- **Explorer window**: search local folders, Poly Haven and multiple hosted JSON catalogs. Supports provider/all filtering, Name/Type/Provider sorting, curation filters, list and compact views, paged hosted catalogs, previews, variants, thumbnails and multi-selection.
+- **Explorer window**: search local folders, Poly Haven and multiple hosted JSON catalogs. Supports provider/all filtering, Name/Type/Provider sorting, curation filters, list and compact views, paged hosted catalogs, previews, variants, thumbnails and multi-selection. Provider tags are visible in asset details.
 - **Curation**: favorites, tags, review status, custom metadata, comments and collections are saved project-locally under `ProjectSettings/AssetExplorer/`. Annotations have schema/backup/corrupt-load recovery.
-- **Import**: explicit reviewed single-file, prepared OBJ/FBX bundle and `.blend` imports. Batch import handles up to 50 assets through the same service. Imports use unique paths under `Assets/ImportedCatalog/` and append per-file provenance to `ProjectSettings/AssetExplorer/imports.json`.
+- **Import**: explicit reviewed single-file, prepared OBJ/FBX bundle and `.blend` imports. Batch import handles up to 50 assets through the same service and uses the same default provenance store. Imports use unique paths under `Assets/ImportedCatalog/` and append per-file provenance to `ProjectSettings/AssetExplorer/imports.json`.
 - **Remote safety**: remote imports are disabled by default. Archives, scripts, executables, unresolved dependencies, unsafe paths and overwrites are rejected. Bundles allow at most 64 files and 150 MiB aggregate; MTL is capped at 2 MiB and OBJ/MTL lines at 64 KiB UTF-8. Catalog JSON is capped at 5 MiB and thumbnails at 2 MiB.
 - **`.blend` conversion**: a staged copy is inspected and converted to FBX plus textures through an installed Blender CLI using the versioned `unity-fbx-v1` profile. The original `.blend` is never modified or copied raw into `Assets/`. Converted imports can bind base-color, normal, metallic-smoothness and optional occlusion maps. Provenance records conversion details.
 - **UI behavior**: Light and Dark themes, list and compact views, narrow layouts and keyboard-only journeys were checked in a live Editor on 2026-12-23. Selected rows use a tested high-contrast palette; the toolbar wraps at the minimum width; multiline annotation fields move focus with Tab without inserting tabs.
@@ -28,6 +28,7 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 - **React Admin (`Admin/`)**: asset library with grid/list views, archive/restore/delete, bulk add from folder, bulk tag/capture/archive, human review, browser viewer and capture worker controls.
 - **AI auto-tag tool**: opt-in command-line tool in `Admin/tools/auto-tag.ts`. It requires explicit consent, supports dry-run and asset limits, keeps the key in the environment and submits suggestions for human review. Tests use a fake model; a live provider run has not been done.
 - **CI (`.github/workflows/ci.yml`)**: Server gates, Admin gates and two parallel Playwright browser shard jobs (`1/2` and `2/2`). A local pre-run check compares the two shards with the full `playwright test --list`. Unity EditMode tests remain a local gate.
+- **End-to-end journey (F1)**: a disposable Server handover library (206 active assets over two pages) loaded in the real Unity window; dashboard tags were visible; three assets batch-imported with checked OBJ/FBX materials, textures and server-matching SHA-256 provenance; an additional archive/restore round trip was visible after Refresh.
 
 ## Known limits
 
@@ -38,7 +39,7 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 - `.blend` rig/skinned-mesh/animation parity is unverified (`bake_anim=False`). The optional `occlusion` map role is implemented but not exercised by fixtures or live evidence.
 - Manual Provider-settings GUI clicks and live visual inspection of `.blend` imports in the window were not performed; `.blend` live verification used the shared prepared API.
 - Poly Haven compatibility is verified only for the 2026-12-23 API snapshot; live provider responses can change.
-- Intermittent `.meta` write failures (`Cannot open file ... .meta for write`) occur in some Unity asset-writing tests. Product code and tests do not suppress them; keep that run and repeat. A 2026-12-23 comparison saw errors only in the workspace runs, not in a temp copy; the cause is not established ([probe log](log-2026-12-23-meta-write-probe.md)).
+- Intermittent `.meta` write failures (`Cannot open file ... .meta for write`) occur in some Unity asset-writing tests. Product code and tests do not suppress them; keep that run and repeat. The probe saw errors only in the normal workspace folder (5 lines in 3 runs) and none in a temp copy (0 in 3); cause unknown ([probe log](log-2026-12-23-meta-write-probe.md)).
 - `.meta` files in `Package/` and `Package/Tests/Editor/Fixtures/blender/` carry stable GUIDs. Preserve them.
 - Unity EditMode tests are not run in CI yet; they need a licensed Unity runner, matching Editor/Blender installs and a CI plan.
 
@@ -46,7 +47,6 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 
 - **R1 (user)**: public name and package ID, code license/notices, supported platforms and release channel.
 - **AI auto-tag**: provider credentials and approval for a live run.
-- **F1 follow-up**: finish the end-to-end journey's Unity half after the Server half lands.
 - **Old Unity support**: no work is planned for Unity versions older than 6000.6; B4 is dropped.
 
 ## Where to look
