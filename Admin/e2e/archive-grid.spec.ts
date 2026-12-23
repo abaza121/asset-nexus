@@ -283,7 +283,19 @@ test('grid is the default, list persists across reload, and unavailable storage 
   await expect(results.locator('.asset-list')).toHaveCount(0);
   const loadedThumbnail = results.getByRole('button', { name: 'picture.png', exact: true }).getByTestId('asset-thumbnail');
   await expect(loadedThumbnail).toHaveAttribute('data-state', 'loaded');
-  expect(await loadedThumbnail.locator('img').evaluate(element => getComputedStyle(element).objectFit)).toBe('contain');
+  const thumbnailFit = await loadedThumbnail.evaluate(element => {
+    const image = element.querySelector('img')!;
+    const box = element.getBoundingClientRect();
+    const imageBox = image.getBoundingClientRect();
+    return {
+      objectFit: getComputedStyle(image).objectFit,
+      container: [box.width, box.height],
+      image: [imageBox.width, imageBox.height],
+    };
+  });
+  expect(thumbnailFit.objectFit).toBe('contain');
+  expect(thumbnailFit.image[0]).toBeLessThanOrEqual(thumbnailFit.container[0] + 1);
+  expect(thumbnailFit.image[1]).toBeLessThanOrEqual(thumbnailFit.container[1] + 1);
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await expect(page.getByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(results.locator('.asset-list')).toBeVisible();

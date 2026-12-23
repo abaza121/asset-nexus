@@ -299,33 +299,35 @@ export function LibraryPage({
               <Button
                 variant="outline"
                 className="button-small"
-                disabled={!!panelAction || bulkRunning || selectedAssets.length === 0}
+                disabled={!!panelAction || bulkRunning}
                 onClick={clearSelection}
               >
                 Clear
               </Button>
             </div>
           </div>
-          <div className="bulk-actions-bar" role="group" aria-label="Bulk actions">
-            <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('add-tags')}>
-              Add tags
-            </Button>
-            <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('remove-tags')}>
-              Remove tags
-            </Button>
-            <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('capture')}>
-              Capture assets
-            </Button>
-            {scope === 'active' ? (
-              <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('archive')}>
-                Archive assets
+          {selectedAssets.length > 0 && (
+            <div className="bulk-actions-bar" role="group" aria-label="Bulk actions">
+              <Button variant="outline" disabled={!!panelAction || bulkRunning} onClick={() => openBulkPanel('add-tags')}>
+                Add tags
               </Button>
-            ) : (
-              <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('restore')}>
-                Restore assets
+              <Button variant="outline" disabled={!!panelAction || bulkRunning} onClick={() => openBulkPanel('remove-tags')}>
+                Remove tags
               </Button>
-            )}
-          </div>
+              <Button variant="outline" disabled={!!panelAction || bulkRunning} onClick={() => openBulkPanel('capture')}>
+                Capture assets
+              </Button>
+              {scope === 'active' ? (
+                <Button variant="outline" disabled={!!panelAction || bulkRunning} onClick={() => openBulkPanel('archive')}>
+                  Archive assets
+                </Button>
+              ) : (
+                <Button variant="outline" disabled={!!panelAction || bulkRunning} onClick={() => openBulkPanel('restore')}>
+                  Restore assets
+                </Button>
+              )}
+            </div>
+          )}
           {selectionMessage && (
             <p data-testid="bulk-selection-message" role="status" className="library-notice">
               {selectionMessage}
@@ -347,18 +349,18 @@ export function LibraryPage({
                 <ul className="asset-grid">
                   {library.data.items.map(asset => (
                     <li key={asset.id} className="asset-grid-item">
-                      <label className="asset-select" title={'Select ' + asset.name}>
-                        <input
-                          type="checkbox"
-                          aria-label={'Select ' + asset.name}
-                          checked={selectedAssets.some(item => item.id === asset.id)}
-                          disabled={!!panelAction || bulkRunning}
-                          onChange={() => toggleSelected(asset)}
-                        />
-                        <span>Select</span>
-                      </label>
-                      <button
-                        data-asset-id={asset.id}
+                      <div className="asset-card-wrap">
+                        <label className="asset-select asset-select-corner" title={'Select ' + asset.name}>
+                          <input
+                            type="checkbox"
+                            aria-label={'Select ' + asset.name}
+                            checked={selectedAssets.some(item => item.id === asset.id)}
+                            disabled={!!panelAction || bulkRunning}
+                            onChange={() => toggleSelected(asset)}
+                          />
+                        </label>
+                        <button
+                          data-asset-id={asset.id}
                         aria-label={asset.name}
                         className="asset-card"
                         aria-pressed={selected === asset.id}
@@ -375,8 +377,9 @@ export function LibraryPage({
                               <time dateTime={asset.archivedAt}>Archived {formatArchivedAt(asset.archivedAt)}</time>
                             </small>
                           )}
-                        </span>
-                      </button>
+                          </span>
+                        </button>
+                      </div>
                       {asset.archivedAt && <QuickRestoreButton api={api} asset={asset} onRestored={handleQuickRestored} />}
                     </li>
                   ))}
@@ -394,7 +397,6 @@ export function LibraryPage({
                             disabled={!!panelAction || bulkRunning}
                             onChange={() => toggleSelected(asset)}
                           />
-                          <span>Select</span>
                         </label>
                         <button
                           data-asset-id={asset.id}

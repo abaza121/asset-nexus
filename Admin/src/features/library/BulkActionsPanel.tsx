@@ -29,8 +29,9 @@ function plural(count: number): string {
   return count + ' ' + (count === 1 ? 'asset' : 'assets');
 }
 
-function statusLabel(status: BulkItemResult['status']): string {
-  switch (status) {
+function statusLabel(item: BulkItemResult): string {
+  if (item.status === 'running' && item.reason === 'Cancelling…') return 'Cancelling…';
+  switch (item.status) {
     case 'queued':
       return 'Queued';
     case 'running':
@@ -72,6 +73,7 @@ export function BulkActionsPanel({
   const [openJobs, setOpenJobs] = useState<Record<string, string>>({});
   const [jobsMessage, setJobsMessage] = useState('');
   const [cancellingJobs, setCancellingJobs] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState(false);
   const abortRef = useRef<AbortController | undefined>(undefined);
   const mounted = useRef(true);
 
@@ -91,6 +93,8 @@ export function BulkActionsPanel({
   const counts = countBulkItems(results);
   const finished = counts.succeeded + counts.skipped + counts.failed + counts.cancelled;
   const openJobIds = Object.keys(openJobs);
+  const cancellingRun = results.some(item => item.status === 'running' && item.reason === 'Cancelling…');
+  const runningHints = [...new Set(results.filter(item => item.status === 'running' && item.reason && item.reason !== 'Cancelling…').map(item => item.reason!))];
   const canStart = selected.length > 0 && (!isTagAction || (tags.length > 0 && !normalized.error && !tagError));
 
   function setRunningState(value: boolean) {
@@ -118,6 +122,7 @@ export function BulkActionsPanel({
     abortRef.current = controller;
     setStage('running');
     setRunningState(true);
+    setCancelRequested(false);
     setJobsMessage('');
     if (!baseResults) {
       setResults(initialResults(items.map(item => ({ id: item.id, name: item.name }))));
@@ -182,6 +187,7 @@ export function BulkActionsPanel({
   }
 
   function cancelRun() {
+    setCancelRequested(true);
     abortRef.current?.abort();
   }
 
@@ -293,11 +299,16 @@ export function BulkActionsPanel({
           <progress aria-label="Bulk action progress" value={finished} max={Math.max(1, counts.total)} />
           <p role="status" data-testid="bulk-run-status">
             Running {TITLES[action].toLowerCase()}: {finished} of {counts.total} finished · {counts.succeeded} succeeded · {counts.skipped} skipped ·{' '}
-            {counts.failed} failed · {counts.cancelled} cancelled
+            {counts.failed} failed · {counts.cancelled} cancelled{cancelRequested || cancellingRun ? ' · Cancelling…' : ''}
           </p>
+          {runningHints.length > 0 && (
+            <p role="status" className="library-notice bulk-hint">
+              {runningHints.join(' ')}
+            </p>
+          )}
           <div className="actions">
-            <Button variant="outline" onClick={cancelRun}>
-              Cancel bulk action
+            <Button variant="outline" disabled={cancelRequested} onClick={cancelRun}>
+              {cancelRequested ? 'Cancelling…' : 'Cancel bulk action'}
             </Button>
           </div>
         </div>
@@ -332,8 +343,8 @@ export function BulkActionsPanel({
         <ul className="bulk-results" aria-label="Bulk action results">
           {results.map(item => (
             <li key={item.id} data-testid={'bulk-item-' + item.id} data-status={item.status}>
-              <strong>{item.name}</strong> <span className="bulk-status">{statusLabel(item.status)}</span>
-              {item.reason && <small>{item.reason}</small>}
+              <strong>{item.name}</strong> <span className="bulk-status">{statusLabel(item)}</span>
+              {item.reason && item.reason !== 'Cancelling…' && <small>{item.reason}</small>}
             </li>
           ))}
         </ul>

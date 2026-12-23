@@ -1,6 +1,6 @@
-export function abortError(): Error {
-  if (typeof DOMException !== 'undefined') return new DOMException('Aborted', 'AbortError');
-  return Object.assign(new Error('Aborted'), { name: 'AbortError' });
+export function abortError(message = 'Cancelled.'): Error {
+  if (typeof DOMException !== 'undefined') return new DOMException(message, 'AbortError');
+  return Object.assign(new Error(message), { name: 'AbortError' });
 }
 
 export function defaultSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
