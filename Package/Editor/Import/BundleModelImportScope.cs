@@ -8,7 +8,7 @@ using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // Import workers are separate processes, so the short-lived exact-path scope is
     // persisted outside Assets. Descriptors authorize settings only, never commands.

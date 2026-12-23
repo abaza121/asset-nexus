@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     public sealed class AssetExplorerWindow : EditorWindow
     {
@@ -69,10 +69,10 @@ namespace Example.AssetExplorer
         private string importDestination = "Assets/ImportedCatalog";
         private ImportRecordStore importRecordStore;
 
-        [MenuItem("Window/Asset Explorer")]
+        [MenuItem("Window/Asset Nexus")]
         public static void ShowWindow()
         {
-            var window = GetWindow<AssetExplorerWindow>("Asset Explorer");
+            var window = GetWindow<AssetExplorerWindow>("Asset Nexus");
             window.minSize = new Vector2(650, 400);
         }
 
@@ -1462,7 +1462,7 @@ namespace Example.AssetExplorer
                 view.image = tex;
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!ct.IsCancellationRequested && this != null) Debug.LogWarning("Asset Explorer preview: " + ex.Message); }
+            catch (Exception ex) { if (!ct.IsCancellationRequested && this != null) Debug.LogWarning("Asset Nexus preview: " + ex.Message); }
         }
     }
 }

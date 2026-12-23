@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 
-namespace Example.AssetExplorer.Tests
+namespace Sahara.AssetNexus.Tests
 {
     public sealed class BlenderToolchainTests
     {

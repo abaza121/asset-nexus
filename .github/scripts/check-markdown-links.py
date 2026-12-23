@@ -5,6 +5,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CODE_RE = re.compile(r"```[\s\S]*?```|`[^`\n]*`")
@@ -47,7 +48,7 @@ def main():
                 target = match.group(1).strip()
                 if target.startswith(("http://", "https://", "mailto:", "#", "data:", "/")):
                     continue
-                target = target.split("#", 1)[0].split("?", 1)[0]
+                target = unquote(target.split("#", 1)[0].split("?", 1)[0])
                 if not target:
                     continue
                 base = os.path.dirname(path).replace("\\", "/")

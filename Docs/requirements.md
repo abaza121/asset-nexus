@@ -1,6 +1,6 @@
 # Asset Nexus requirements
 
-Baseline: 2026-11-14. Read alongside [Current state](CurrentState.md). Asset Nexus is a provisional name; all targets below are proposed unless explicitly marked confirmed.
+Baseline: 2026-11-14. Read alongside [Current state](CurrentState.md). Asset Nexus is the selected name and release identity as of 2026-12-23: package `com.sahara.asset-nexus`, namespace `Sahara.AssetNexus`, MIT license, Windows-only first release tested on Windows 11. Targets below are confirmed or proposed as marked; older dated constraints are historical.
 
 ## Confirmed brief
 
@@ -20,7 +20,7 @@ Success means a contributor can reproduce the package setup, find the same item 
 
 ## User journeys
 
-1. **Discover:** open `Window > Asset Explorer`, choose all or one configured provider, search, and distinguish an empty result from a failed provider.
+1. **Discover:** open `Window > Asset Nexus`, choose all or one configured provider, search, and distinguish an empty result from a failed provider.
 2. **Evaluate:** select an item, inspect identity/license/source, see a preview where available, and load variants without downloading the asset file.
 3. **Curate:** explicitly save favorite/tags/status/custom metadata, add a comment or collection, and recover the annotation after reopening Unity. Current collection filters cover fetched results only.
 4. **Import:** inspect a specific variant and resolved file set, authorize it, snapshot its allowed files, create unique output with verified native binding, and record per-file provenance.
@@ -60,8 +60,8 @@ NFR-04, NFR-05, and NFR-06 are design goals, not achieved benchmarks. Prepared h
 
 ## Constraints and assumptions
 
-- Preserve the UPM package/workbench separation and the existing C# namespace/package identifiers until a deliberate migration.
-- The package declares Unity `6000.6` and Newtonsoft `3.2.1`; the workbench records Unity `6000.6.0f1`, Pipeline `1.0.0`, Test Framework `1.8.0`, and resolves Newtonsoft `3.2.2`. Tested on Unity `6000.6.0f1`; older Unity versions are not supported and were not tested (B4 6000.0 matrix closed by user decision on 2026-12-23, not by a test). Cross-platform compatibility remains unverified; current-host import execution is recorded separately.
+- Preserve the UPM package/workbench separation. The deliberate release migration uses package `com.sahara.asset-nexus` and namespace `Sahara.AssetNexus`; stored project data paths and provider IDs stay unchanged.
+- The package declares Unity `6000.6` and Newtonsoft `3.2.1`; the workbench records Unity `6000.6.0f1`, Pipeline `1.0.0`, Test Framework `1.8.0`, and resolves Newtonsoft `3.2.2`. Tested on Unity `6000.6.0f1`; older Unity versions are not supported and were not tested (B4 6000.0 matrix closed by user decision on 2026-12-23, not by a test). First release supports Windows only and was tested on Windows 11; other platforms remain unverified and the assemblies are not technically restricted.
 - Assume single-user, single-writer project-local curation; public unauthenticated remote catalogs; no required backend, account, database, or paid service.
 - Treat license metadata as provider-supplied evidence. Unknown is not permission; annotation status `approved` is a user workflow value, not license validation.
 - Local IDs depend on absolute path; hosted provider IDs depend on exact manifest URL. Both constrain portability and future migration.
@@ -80,6 +80,6 @@ Cloud/team sync, authenticated providers, scraping the Unity Asset Store, arbitr
 | Catalog failure mistaken for zero matches | Preserve provider diagnostics and test partial failures |
 | Untrusted URLs/media and incomplete dependencies | Retain conservative import policy; strengthen validation before broad distribution |
 | Feature growth obscures core explorer | Prove current three-provider journey before adding provider count or AI ranking |
-| Unvalidated product priorities | Confirm public name, next provider, target Unity/OS matrix, distribution and code license when planning implementation |
+| Release identity and platform | Public name, package ID, MIT license and Windows-only first release are decided (2026-12-23); publishing/distribution and any later platform expansion remain open |
 
 See [Delivery plan](DeliveryPlan.md) for ordered work and [Testing](Testing.md) for acceptance execution.

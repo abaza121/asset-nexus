@@ -8,7 +8,7 @@
 Asset Nexus is a Unity Editor asset catalog for local files, Poly Haven and hosted JSON catalogs. It combines a Unity browser, explicit import review, project-local annotations, and an optional loopback-only Rust service with a React admin panel.
 
 > [!NOTE]
-> The package and UI keep the existing provisional identity **Asset Explorer MVP**, `com.example.asset-explorer`, and `Example.AssetExplorer`. These names are not final.
+> Release identity (2026-12-23): **Asset Nexus**, package ID `com.sahara.asset-nexus`, namespace `Sahara.AssetNexus`, MIT license, first release for Windows only (tested on Windows 11). The code license is in [LICENSE](LICENSE); package notices are in [Package/Third Party Notices.md](Package/Third%20Party%20Notices.md).
 
 ## What you can do
 
@@ -35,7 +35,7 @@ Asset Nexus is a Unity Editor asset catalog for local files, Poly Haven and host
   </table>
 </div>
 
-The Unity GIF shows an Asset Explorer search, review of the five-file Aegis artillery bundle, and the successful Unity import.
+The Unity GIF shows an Asset Nexus search, review of the five-file Aegis artillery bundle, and the successful Unity import.
 
 ## Getting started
 
@@ -43,22 +43,29 @@ The Unity GIF shows an Asset Explorer search, review of the five-file Aegis arti
 
 **Prerequisites**
 
+- Windows 11 for the first release (Windows only; other operating systems are unverified).
 - Unity **6000.6** or newer (tested on `6000.6.0f1`; older versions are unsupported and untested).
 - Git.
 
 `NexusWorkbench/` is a development host that references `Package/` with a sibling-relative UPM path:
 
 ```json
-"com.example.asset-explorer": "file:../../Package"
+"com.sahara.asset-nexus": "file:../../Package"
 ```
 
 1. Open `NexusWorkbench/` in Unity.
 2. Wait for package resolution and compilation.
-3. Open **Window > Asset Explorer**.
+3. Open **Window > Asset Nexus**.
 4. Search a local folder or configure an HTTPS hosted catalog manifest.
 5. Select an asset, review its variant and destination, then import explicitly.
 
 For another project, open **Window > Package Manager > + > Add package from disk** and select `Package/package.json`. The package is Editor-only. The local provider defaults to the Unity project's `Assets/` directory.
+
+### Moving from `com.example.asset-explorer`
+
+Existing projects used the old package ID `com.example.asset-explorer` and namespace `Example.AssetExplorer`. To migrate, update `Packages/manifest.json` so the dependency key and `testables` entry use `com.sahara.asset-nexus` with the same local path (for this host, `file:../../Package`), then let Unity resolve and recompile. Open **Window > Asset Nexus** afterward; if a saved Editor layout still points at the old window type, close or reset that layout tab and reopen the window.
+
+The project data paths did not change: `ProjectSettings/AssetExplorerSettings.asset`, `ProjectSettings/AssetExplorer/`, and `Library/AssetExplorer/` keep their names and formats. Existing settings, annotations, collections and provenance load without migration. Provider IDs (`local`, `polyhaven`, `hosted-<hash>`) also stay the same. The optional CLI command group is now `asset_nexus` instead of `asset_explorer`.
 
 ### Optional local admin and catalog service
 
@@ -131,9 +138,9 @@ The CLI is an optional package sample that uses the same catalog and import serv
 ```powershell
 unity pipeline install
 unity pipeline editors
-unity command asset_explorer search --query "crate"
-unity command asset_explorer inspect --id "<provider-id>:<asset-id>"
-unity command asset_explorer import_asset --id "<provider-id>:<asset-id>" --variant obj-original
+unity command asset_nexus search --query "crate"
+unity command asset_nexus inspect --id "<provider-id>:<asset-id>"
+unity command asset_nexus import_asset --id "<provider-id>:<asset-id>" --variant obj-original
 ```
 
 Import requires a real variant ID, explicit authorization and the relevant remote-import setting. The base package does not require `com.unity.pipeline`; import the sample only after installing it. Do not let an automated agent import without user approval.
@@ -182,6 +189,7 @@ The Rust and React components are optional. Unity curation stays project-local a
 ## Documentation
 
 - [Current state](Docs/CurrentState.md)
+- [Release decisions and migration record](Docs/log-2026-12-23-f2-release-decisions-and-migration.md)
 - [Testing](Docs/Testing.md)
 - [Delivery plan](Docs/DeliveryPlan.md)
 - [Requirements](Docs/requirements.md)

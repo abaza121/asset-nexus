@@ -6,6 +6,7 @@ Evidence and logs live in the git-ignored local `TestResults/` folder unless not
 
 ## Toolchains used by the recorded checks
 
+- Windows 11 for the first release (Windows only; other operating systems are unverified).
 - Unity **6000.6**, tested on **6000.6.0f1**; older Unity versions are unsupported and untested (B4 6000.0 matrix dropped by user decision on 2026-12-23). Pipeline `1.0.0`, Test Framework `1.8.0`, URP `17.6.0`, Newtonsoft `3.2.2` resolved in `NexusWorkbench`.
 - Rust `1.100.0` with locked dependencies.
 - Node `24.14.1`, npm `11.19.0`, Playwright `1.65.1`.
@@ -53,7 +54,7 @@ if (-not (Test-Path -LiteralPath $unityEditor)) { throw 'Locate the installed Un
 $workbenchPath = Join-Path (Get-Location) 'NexusWorkbench'
 $resultsDirectory = Join-Path (Get-Location) 'TestResults'
 New-Item -ItemType Directory -Path $resultsDirectory -Force | Out-Null
-& $unityEditor -batchmode -projectPath $workbenchPath -runTests -testPlatform EditMode -assemblyNames Example.AssetExplorer.Editor.Tests -testResults (Join-Path $resultsDirectory 'editmode.xml') -logFile (Join-Path $resultsDirectory 'editmode.log')
+& $unityEditor -batchmode -projectPath $workbenchPath -runTests -testPlatform EditMode -assemblyNames Sahara.AssetNexus.Editor.Tests -testResults (Join-Path $resultsDirectory 'editmode.xml') -logFile (Join-Path $resultsDirectory 'editmode.log')
 ```
 
 Omit `-quit`; the inspected Test Framework SettingsBuilder warns it prevents command-line tests. Inspect the result XML and log: require a nonzero test count and no unexplained failures or skips. A process exit alone is not a pass.
@@ -66,7 +67,7 @@ The `.meta` write failure (`Cannot open file ... .meta for write`) is intermitte
 
 Run a live Unity Editor for UI checks. Set the theme through the Editor, resize the window to normal and narrow widths, and inspect each screenshot. Do not leave the Editor in Play Mode.
 
-1. Compile without the optional CLI sample. Open **Window > Asset Explorer**. Search a local fixture and inspect identity, unknown license, preview and variants.
+1. Compile without the optional CLI sample. Open **Window > Asset Nexus**. Search a local fixture and inspect identity, unknown license, preview and variants.
 2. Configure two hosted catalog URLs. Search `crate`; check separate provider IDs, relative URLs and independent provider errors.
 3. Save favorite, tags, review status, custom metadata, a comment and a collection. Reopen the Editor and verify all fields. Check that filters apply to fetched results only.
 4. Test remote-disabled rejection, then explicitly enable remote imports and import a small declared bundle twice. Verify unique output paths, material binding and provenance hashes.
@@ -88,7 +89,10 @@ Enter Play Mode only to confirm the Editor-only assembly adds no player dependen
 | Admin agent-contract | 1 passed (A5 record) | 2026-12-23 |
 | Admin capture tests | 8 passed (A5 record) | 2026-12-23 |
 | Admin Playwright browser suite | 91 tests in two parts: shard 1/2 = 57, shard 2/2 = 34 (57 + 34 = 91; F1c shard check) | 2026-12-23 |
-| Unity EditMode full `Example.AssetExplorer.Editor.Tests` | 328 passed, 0 failed/skipped/inconclusive, 161.4 s from a short-path copy (`final-full-from-copy.xml`), 0 `.meta` error lines; 2 pre-existing CS1998 async warnings in test files. | 2026-12-23 |
+| Unity EditMode full `Sahara.AssetNexus.Editor.Tests` | 331 passed, 0 failed/skipped/inconclusive, 203.3 s from a short-path copy (`final-full.xml`), 0 `.meta` error lines; 2 pre-existing CS1998 async warnings in test files. This run compiled the base package without the optional CLI sample. | 2026-12-23 |
+| Legacy data compatibility (`LegacyDataCompatibilityTests`) | 3/3 passed (old annotations/collections load and survive save; old provenance survives append; old settings field names/path kept). Real old-version copy check: settings, annotations, collections and provenance loaded and saved with nothing lost; old saved Editor layout loaded and reopened Asset Nexus window without error. | 2026-12-23 |
+| Optional Unity CLI sample (batch mode) | Copied sample compiled in a short-path copy into `Assembly-CSharp-Editor`; `CommandRegistry.DiscoverCommands()` found `asset_nexus search`, `asset_nexus inspect`, `asset_nexus import_asset` from `Sahara.AssetNexus.AssetExplorerCliCommands`. Base package compiles and tests without the sample. | 2026-12-23 |
+| F2 real-window check (no injected fields) | Menu `Window > Asset Nexus` opened title `Asset Nexus`; local-folder search found 3 fixtures; single import `alpha.obj` succeeded; 2-asset batch import `beta.obj` + `gamma.obj` succeeded; annotation favorite/tags/status/metadata/comment saved, window closed and reopened from menu, all controls and records matched; provenance 3 new records with matching SHA-256; settings/records restored. | 2026-12-23 |
 | F1c live Unity journey (disposable handover library) | 206 active assets over 2 pages, unique, swatch.png absent; dashboard tags visible on supply_crate.obj, rail_crate.fbx and icon.png; real-window 3-asset batch import (7 files) with server SHA-256 provenance and URP/Lit OBJ/FBX materials/textures; archive/restore + Refresh 206→205→206; finished-batch screenshot inspected | 2026-12-23 |
 | B3 focused Unity suites | `ExplorerWindowTests` 9/9, `SelectedAssetImportTests` 18/18, `BatchImportWindowTests` 14/14, `BundleWindowLifecycleTests` 9/9 | 2026-12-23 |
 | B3 light/dark/narrow visual layout and keyboard journey | 28 screenshots inspected; 15 keyboard screenshots; fixes covered by tests | 2026-12-23 |

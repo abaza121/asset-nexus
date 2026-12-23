@@ -1,4 +1,4 @@
-"""Versioned Blender .blend -> Unity FBX exporter for Asset Explorer.
+"""Versioned Blender .blend -> Unity FBX exporter for Asset Nexus.
 
 Run only through BlenderToolchain with --background --factory-startup --disable-autoexec
 and isolated user directories. The staged .blend is opened read-only, embedded scripts

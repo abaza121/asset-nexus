@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // Reuse exactly the same service from UI Toolkit and Unity CLI.
     public sealed class CatalogSearchResult

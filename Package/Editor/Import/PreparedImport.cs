@@ -1,4 +1,4 @@
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     public sealed class PreparedImport
     {

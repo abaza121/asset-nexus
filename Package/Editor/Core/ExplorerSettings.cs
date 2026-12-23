@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     [FilePath("ProjectSettings/AssetExplorerSettings.asset", FilePathAttribute.Location.ProjectFolder)]
     public sealed class ExplorerSettings : ScriptableSingleton<ExplorerSettings>

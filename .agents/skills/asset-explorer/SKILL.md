@@ -1,15 +1,15 @@
 ---
 name: asset-explorer
-description: Search, compare, and import assets through the Asset Nexus Unity Asset Explorer CLI. Use when asked to find or pick catalog assets for a Unity project.
+description: Search, compare, and import assets through the optional Asset Nexus Unity CLI sample. Use when asked to find or pick catalog assets for a Unity project.
 ---
 
-# Asset Explorer asset selection
+# Asset Nexus asset selection
 
 Use the Asset Nexus catalog tools to find and compare assets for the user's Unity project. Search and inspection are read-only; importing changes the project and requires explicit user approval for the selected asset and variant.
 
 ## What this skill does and does not provide
 
-- The Unity CLI sample exposes `asset_explorer search`, `inspect`, and `import_asset`.
+- The Unity CLI sample exposes `asset_nexus search`, `inspect`, and `import_asset`.
 - The optional Rust service publishes a local hosted catalog at `/catalog.json`. Its public catalog and asset resources can be read by Unity without an admin token.
 - An `agent` role token for the Rust service supports its suggestion workflow; it does not authorize or perform Unity imports.
 - The project has no automatic AI inference or agent-to-Unity import handoff. This skill guides an agent using the existing Unity CLI.
@@ -22,10 +22,10 @@ Use the Asset Nexus catalog tools to find and compare assets for the user's Unit
 
    ```sh
    unity status --project-path "<project-path>" --format json
-   unity command --project-path "<project-path>" --query asset_explorer --format json
+   unity command --project-path "<project-path>" --query asset_nexus --format json
    ```
 
-4. Confirm the Editor exposes the `asset_explorer search`, `inspect`, and `import_asset` commands. They require the Asset Nexus Unity CLI sample and `com.unity.pipeline`; do not install packages or import the sample without the user's approval. If commands are missing, report the prerequisite rather than attempting an unreviewed workaround.
+4. Confirm the Editor exposes the `asset_nexus search`, `inspect`, and `import_asset` commands. They require the optional Asset Nexus Unity CLI sample and `com.unity.pipeline`; do not install packages or import the sample without the user's approval. If commands are missing, report the prerequisite rather than attempting an unreviewed workaround.
 5. If the catalog is hosted by the optional local service, use the configured `http://127.0.0.1:8787/catalog.json` URL. Unity's catalog reads do not need an admin token. Do not place tokens in commands or URLs.
 
 ## Find and compare candidates
@@ -34,14 +34,14 @@ Use the Asset Nexus catalog tools to find and compare assets for the user's Unit
 2. Search the configured providers:
 
    ```sh
-   unity command asset_explorer search --project-path "<project-path>" --query "<search terms>" --format json
+   unity command asset_nexus search --project-path "<project-path>" --query "<search terms>" --format json
    ```
 
 3. Use only `id` values returned by search. Search results may contain provider errors; report them and do not treat a partial result as a complete catalog search.
 4. Inspect the strongest candidates (usually a few, not the entire catalog):
 
    ```sh
-   unity command asset_explorer inspect --project-path "<project-path>" --id "<provider-id>:<asset-id>" --format json
+   unity command asset_nexus inspect --project-path "<project-path>" --id "<provider-id>:<asset-id>" --format json
    ```
 
 5. Compare the actual returned metadata: name, type, provider, preview, variants, dependencies, and license. Preserve missing fields as unknown. Do not infer a license from availability, a `reviewed` status, or an agent suggestion.
@@ -51,11 +51,11 @@ Use the Asset Nexus catalog tools to find and compare assets for the user's Unit
 
 1. Ask the user to confirm the exact catalog asset and variant to import, unless they have already explicitly authorized that specific choice and scope. “Find,” “pick,” or “recommend” alone is not import approval.
 2. Re-inspect the chosen asset and verify the exact variant ID from its current response. Explain blocked or unresolved dependencies; do not guess a variant or bypass the shared importer.
-3. Check the project's remote-import setting before using a remote variant. Remote file imports are disabled by default. If blocked by that setting, tell the user to enable **Enable remote file imports** in Asset Explorer settings; do not silently change project settings.
+3. Check the project's remote-import setting before using a remote variant. Remote file imports are disabled by default. If blocked by that setting, tell the user to enable **Enable remote file imports** in Asset Nexus settings; do not silently change project settings.
 4. Import only the confirmed asset and variant:
 
    ```sh
-   unity command asset_explorer import_asset --project-path "<project-path>" --id "<provider-id>:<asset-id>" --variant "<variant-id>" --format json
+   unity command asset_nexus import_asset --project-path "<project-path>" --id "<provider-id>:<asset-id>" --variant "<variant-id>" --format json
    ```
 
    This is a destructive Unity Editor command. Never run it unattended, for a batch of unreviewed choices, or on an asset/variant the user has not authorized.

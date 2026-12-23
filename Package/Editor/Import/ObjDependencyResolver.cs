@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // Explicit references only; never scans the source directory.
     public static class ObjDependencyResolver

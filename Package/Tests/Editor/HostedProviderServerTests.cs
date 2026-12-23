@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace Example.AssetExplorer.Tests
+namespace Sahara.AssetNexus.Tests
 {
     public sealed class HostedProviderServerTests
     {

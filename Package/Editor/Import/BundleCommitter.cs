@@ -7,7 +7,7 @@ using System.Threading;
 using UnityEditor;
 using UnityEngine;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     internal sealed class BundleCommitHooks
     {

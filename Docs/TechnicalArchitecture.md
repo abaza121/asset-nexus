@@ -26,6 +26,8 @@ Evidence and limits: see the [implementation record](log-2026-11-15-rust-admin-i
 
 The product is an **Editor-only UPM package** in `Package/`. `NexusWorkbench/` is the Unity host for development and verification. External boundaries are the local filesystem, public provider HTTP services, static catalogs, and Unity's AssetDatabase. There is no required application server, cloud storage, account system, telemetry backend, or standalone player.
 
+Release identity (2026-12-23): package `com.sahara.asset-nexus` (Asset Nexus), namespace `Sahara.AssetNexus`, editor assembly `Sahara.AssetNexus.Editor`, test assembly `Sahara.AssetNexus.Editor.Tests`, MIT license, Windows-only first release tested on Windows 11. Stored project paths (`ProjectSettings/AssetExplorerSettings.asset`, `ProjectSettings/AssetExplorer/`, `Library/AssetExplorer/`) and provider IDs are intentionally unchanged. See the [release and migration record](log-2026-12-23-f2-release-decisions-and-migration.md).
+
 Keep C#, UI Toolkit, `HttpClient`, Newtonsoft JSON, and project-local JSON for this scope. These choices already exist and keep setup small. SQLite, parallel catalog aggregation, authenticated adapters, and a persistent index are future options requiring measured need and migration design.
 
 The manifest declares Unity 6000.6 and Newtonsoft 3.2.1. The workbench records Unity 6000.6.0f1, Pipeline 1.0.0, Test Framework 1.8.0, and resolves Newtonsoft 3.2.2. The package minimum is **6000.6**, tested on **6000.6.0f1**; older versions are not supported and were not tested. The former 6000.0 minimum-version matrix (B4) was closed by user decision on 2026-12-23, not by a test. The host references the package with portable `file:../../Package`. See [packaging research](Research-01-UnityPackaging.md).
@@ -116,7 +118,7 @@ There is no explorer analytics/upload pipeline in inspected source. Providers st
 
 ## Testing, deployment, and observability
 
-See [Testing](Testing.md) for install, EditMode, integration, and manual acceptance gates. An authored import suite has now run in both the URP workbench and a disposable host without Pipeline; the linked execution record gives counts/results. The original documentation-only session ran no Unity tests. Concurrent activity generated package metadata and installed its local dependency. Publish the base UPM only after clean-project checks, dependency resolution, stable `.meta` files, code-license/distribution decisions, and package documentation review. Hosted sample publication is separate and optional; this session publishes nothing.
+See [Testing](Testing.md) for install, EditMode, integration, and manual acceptance gates. An authored import suite has run in both the URP workbench and a disposable host without Pipeline; the linked execution record gives counts/results. Release identity and MIT licensing are decided; publishing and distribution have not been performed. Hosted sample publication is separate and optional.
 
 Diagnostics currently use status text, `ProviderErrors`, warnings, and provenance. Target: concise operation/provider IDs, durations, result/byte counts, and actionable error categories without a central telemetry service. Avoid replacing useful failures with empty result sets. A release record should state exact versions, commands, discovered/test counts, failures, and hardware for measurements.
 

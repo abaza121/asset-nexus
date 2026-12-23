@@ -12,10 +12,10 @@ Updated 2026-12-23. This page lists what is done and what remains open. Commands
 - **CI (B1):** `.github/workflows/ci.yml` runs Server gates, Admin gates and two parallel Playwright browser shards. Shard partition is checked against `playwright test --list`.
 - **Minimum Unity decision (B4):** package minimum is Unity `6000.6`, tested on `6000.6.0f1`. Older versions are unsupported and untested. The former Unity 6000.0 matrix was dropped by user decision, not passed by a test.
 - **End-to-end journey (F1):** disposable Server handover library (206 active assets over two pages) loaded in the real Unity window; dashboard tags visible; three-asset batch import verified OBJ/FBX materials, textures and server SHA-256 provenance; archive/restore visible after Refresh; screenshot inspected; documentation and links updated.
+- **Release decisions applied (F2, 2026-12-23):** package ID `com.sahara.asset-nexus`, name Asset Nexus, namespace/assemblies `Sahara.AssetNexus*`, menu `Window > Asset Nexus`, CLI group `asset_nexus`, MIT license, Windows-only first release tested on Windows 11. Existing project settings, annotations, collections and provenance paths stay unchanged; old-format data loads and saves after the rename.
 
 ## Open
 
-- **F2 / R1 release decisions (user):** public package name and ID, code license and notices, supported platforms and release channel. The current `com.example.asset-explorer` identity is provisional.
 - **A5 live AI auto-tag run:** requires provider credentials and explicit approval; tests use a fake model.
 - **NFR-04 performance benchmark:** warm local search of 10,000 files and cancellation latency have not been measured; local scans and final import steps can still block.
 - **Unity tests in CI:** optional; needs a licensed Unity runner, matching Editor and Blender installs.
@@ -26,4 +26,4 @@ Updated 2026-12-23. This page lists what is done and what remains open. Commands
 
 ## Scope control
 
-Resolve reliability before adding providers, broader material conversion, a database or team sync. Add a persistent local index only if the responsiveness benchmark fails. Public release still needs R1 decisions and a deliberate package identity migration if the name changes.
+Resolve reliability before adding providers, broader material conversion, a database or team sync. Add a persistent local index only if the responsiveness benchmark fails. The release identity, MIT license and Windows-only first platform are decided; publishing and distribution remain outside this plan.

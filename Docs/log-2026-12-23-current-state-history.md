@@ -106,7 +106,7 @@ Root README and AGENTS.md are added by this documentation session. No prior AGEN
 | Evidence | Observation |
 |---|---|
 | [Package manifest](../Package/package.json) | `com.example.asset-explorer`, display `Asset Explorer MVP`, version `0.1.0`, Unity `6000.6` (tested on `6000.6.0f1`; older versions unsupported/untested), Newtonsoft `3.2.1` |
-| [Assembly](../Package/Editor/Example.AssetExplorer.Editor.asmdef) | `Example.AssetExplorer.Editor`, Editor only, references `Unity.Newtonsoft.Json` |
+| Assembly (historical path `Package/Editor/Example.AssetExplorer.Editor.asmdef`) | `Example.AssetExplorer.Editor`, Editor only, references `Unity.Newtonsoft.Json` |
 | [Host version](../NexusWorkbench/ProjectSettings/ProjectVersion.txt) | `6000.6.0f1` |
 | [Host manifest](../NexusWorkbench/Packages/manifest.json) | Pipeline `1.0.0`, Test Framework `1.8.0`, URP `17.6.0`; explorer references `file:../../Package` |
 | [Host lockfile](../NexusWorkbench/Packages/packages-lock.json) | Newtonsoft `3.2.2`; explorer is a local dependency resolved to `file:../../Package` |

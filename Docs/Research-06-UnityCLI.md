@@ -1,5 +1,7 @@
 # Research 06: Unity CLI integration and verification
 
+> Renamed on 2026-12-23: this record keeps the names used when it was written. The package is now `com.sahara.asset-nexus`, the namespace `Sahara.AssetNexus` and the CLI group `asset_nexus`. See the [release migration record](log-2026-12-23-f2-release-decisions-and-migration.md).
+
 Researched/accessed 2026-11-14. Execution evidence updated 2026-12-17. Question: can the optional sample be treated as compatible with the workbench's Pipeline 1.0.0?
 
 ## External evidence and version conflict

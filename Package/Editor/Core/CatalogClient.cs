@@ -5,7 +5,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // HTTP I/O only. Does not call Unity APIs and is safe to await off the Editor thread.
     internal static class CatalogClient
@@ -18,7 +18,7 @@ namespace Example.AssetExplorer
         {
             var handler = new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
             var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(50) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("ExampleUnityAssetExplorer/0.1 (+asset catalog browser)");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("AssetNexus/0.1");
             return client;
         }
 

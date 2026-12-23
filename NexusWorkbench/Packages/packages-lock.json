@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "com.example.asset-explorer": {
+    "com.sahara.asset-nexus": {
       "version": "file:../../Package",
       "depth": 0,
       "source": "local",

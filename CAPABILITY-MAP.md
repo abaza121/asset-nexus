@@ -6,11 +6,11 @@ Date: 2026-11-14.
 
 Implementation status update (2026-12-17): the local service, admin panel, capture worker, agent API and Unity hosted-provider integration are implemented and verified on this machine; see the [implementation record](Docs/log-2026-11-15-rust-admin-implementation.md), the [current bulk-release checklist](tasks/bulk-release/todo.md), [Server README](Server/README.md) and [Admin README](Admin/README.md), with verification reports under local `TestResults/rust-admin/` and `TestResults/bulk-release/`. Module ids and module specifications below remain the approved boundaries.
 
-Deferred/not claimed: live AI/model inference or vendor compatibility, asset rename/move identity migration, LAN/TLS/remote access, model dependency resolution, hard process-memory isolation, archive/script import, and Unity minimum-version/optional-CLI release gates.
+Release identity update (2026-12-23): package `com.sahara.asset-nexus` (Asset Nexus), namespace `Sahara.AssetNexus`, MIT license, Windows-only first release tested on Windows 11, existing storage paths kept; see the [release migration record](Docs/log-2026-12-23-f2-release-decisions-and-migration.md). Deferred/not claimed: live AI/model inference or vendor compatibility, asset rename/move identity migration, LAN/TLS/remote access, hard process-memory isolation, archive/script import, Unity CI execution and publishing.
 
 ## Confirmed intent
 
-- A Rust server scans local asset folders and is accessible through Unity Asset Explorer.
+- A Rust server scans local asset folders and is accessible through the Asset Nexus window in Unity.
 - The service is reachable only on this computer through loopback HTTP.
 - An admin panel allows adding/managing assets and annotating them. Interpret the user's phrase "we can assets" as adding/managing assets; exact ingest operations remain to be specified.
 - An AI can connect, obtain screenshots of assets, and submit tags/annotations.

@@ -6,7 +6,7 @@ using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // Single-writer store. Publication is a same-directory atomic rename/replace;
     // never delete the old store as a fallback when atomic replacement is unsupported.

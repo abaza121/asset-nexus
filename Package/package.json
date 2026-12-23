@@ -1,15 +1,30 @@
 {
-  "name": "com.example.asset-explorer",
-  "displayName": "Asset Explorer MVP",
+  "name": "com.sahara.asset-nexus",
+  "displayName": "Asset Nexus",
   "version": "0.1.0",
   "unity": "6000.6",
   "description": "Editor-only asset catalog browser with local, Poly Haven, hosted JSON providers, annotations, safe imports, and an optional Unity CLI sample.",
-  "keywords": ["assets", "catalog", "editor", "polyhaven", "ai"],
+  "keywords": [
+    "assets",
+    "catalog",
+    "editor",
+    "polyhaven",
+    "ai"
+  ],
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.1"
   },
   "samples": [
-    {"displayName":"Hosted Catalog Example","description":"Example JSON manifest for a self-hosted provider.","path":"Samples~/HostedCatalog"},
-    {"displayName":"Unity CLI Commands (Optional)","description":"Import after installing com.unity.pipeline.","path":"Samples~/UnityCLI"}
-  ]
+    {
+      "displayName": "Hosted Catalog Example",
+      "description": "Example JSON manifest for a self-hosted provider.",
+      "path": "Samples~/HostedCatalog"
+    },
+    {
+      "displayName": "Unity CLI Commands (Optional)",
+      "description": "Import after installing com.unity.pipeline.",
+      "path": "Samples~/UnityCLI"
+    }
+  ],
+  "license": "MIT"
 }

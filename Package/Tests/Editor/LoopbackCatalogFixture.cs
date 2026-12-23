@@ -7,7 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer.Tests
+namespace Sahara.AssetNexus.Tests
 {
     internal sealed class LoopbackCatalogFixture : IDisposable
     {

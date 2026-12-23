@@ -1,5 +1,7 @@
 # Research 01: Unity packaging and compatibility
 
+> Renamed on 2026-12-23: this record keeps the names used when it was written. The package is now `com.sahara.asset-nexus`, the namespace `Sahara.AssetNexus` and the CLI group `asset_nexus`. See the [release migration record](log-2026-12-23-f2-release-decisions-and-migration.md).
+
 Researched/accessed 2026-11-14. Question: how should the existing sibling UPM package be developed and verified in NexusWorkbench?
 
 ## Evidence

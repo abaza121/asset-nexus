@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using UnityEditor;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     public sealed class StagedAsset : IDisposable
     {

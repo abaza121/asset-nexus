@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
 
-namespace Example.AssetExplorer.Tests
+namespace Sahara.AssetNexus.Tests
 {
     public sealed class BlendImportPlanTests
     {

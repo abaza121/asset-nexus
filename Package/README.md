@@ -1,16 +1,20 @@
-# Unity Asset Explorer MVP (0.1.0)
+# Asset Nexus (0.1.0)
 
-Editor-only UPM package for browsing, curating and importing assets in Unity. It supports local folders, Poly Haven, hosted JSON catalogs, project-local annotations, reviewed single and batch imports, `.blend` conversion through Blender, and an optional Unity CLI sample.
+Editor-only UPM package for browsing, curating and importing assets in Unity. It supports local folders, Poly Haven, hosted JSON catalogs, project-local annotations, reviewed single and batch imports, `.blend` conversion through Blender, and an optional Unity CLI sample. Licensed under the MIT License ([LICENSE.md](LICENSE.md)); bundled sample/test asset origins are in [Third Party Notices.md](Third%20Party%20Notices.md).
 
-**Requirements:** Unity **6000.6** or newer (tested on 6000.6.0f1; older versions are unsupported and were not tested). The host also resolves `com.unity.nuget.newtonsoft-json`. Blender 4.2–5.x is required only for `.blend` conversion.
+**Requirements:** Windows 11 for the first release (Windows only; other operating systems are unverified). Unity **6000.6** or newer (tested on 6000.6.0f1; older versions are unsupported and were not tested). The host also resolves `com.unity.nuget.newtonsoft-json`. Blender 4.2–5.x is required only for `.blend` conversion.
 
 ## Installation
 
 1. In **Window > Package Manager**, choose **+ > Add package from disk** and select this package's `package.json`. Alternatively add it to `Packages/manifest.json` with a relative `file:` path.
 2. Let Unity resolve `com.unity.nuget.newtonsoft-json`.
-3. Open **Window > Asset Explorer**.
+3. Open **Window > Asset Nexus**.
 
 For the development host, open `NexusWorkbench/`; the root [README](../README.md) covers the full workspace and optional Server/Admin setup.
+
+## Moving from `com.example.asset-explorer`
+
+Existing projects used the old package ID `com.example.asset-explorer` and namespace `Example.AssetExplorer`. Change the dependency key and `testables` entry in `Packages/manifest.json` to `com.sahara.asset-nexus` with the same local `file:` path, then let Unity resolve and recompile. Data paths and formats stay unchanged: `ProjectSettings/AssetExplorerSettings.asset`, `ProjectSettings/AssetExplorer/` and `Library/AssetExplorer/` keep their names, and existing settings, annotations, collections and provenance load as-is. Provider IDs stay the same; the optional CLI group is now `asset_nexus`.
 
 ## Using the window
 
@@ -19,7 +23,7 @@ For the development host, open `NexusWorkbench/`; the root [README](../README.md
 - **Import.** Choose a variant, review its file list and destination, then click **Import into project**. Remote files require **Enable remote file imports** in Provider settings. Output goes to a unique folder under `Assets/ImportedCatalog/`, with provenance in `ProjectSettings/AssetExplorer/imports.json`.
 - **Batch import.** Select several assets with Ctrl/Shift or keyboard, review variants and block reasons, then import up to 50 assets one at a time. Cancel works between assets and during staging; finished imports remain.
 - **`.blend` models.** Install Blender 4.2–5.x or set **Blender executable** in Provider settings (blank auto-detects). A staged copy is converted to FBX plus textures and bound to URP/Lit or Standard; the original `.blend` is never modified or copied into `Assets/`.
-- **Optional CLI.** Install Unity Pipeline, import the **Unity CLI Commands (Optional)** sample from Package Manager, then use `unity command asset_explorer search|inspect|import_asset`. Base code does not require Pipeline. Do not let an automated agent import without user approval.
+- **Optional CLI.** Install Unity Pipeline, import the **Unity CLI Commands (Optional)** sample from Package Manager, then use `unity command asset_nexus search|inspect|import_asset`. Base code does not require Pipeline. Do not let an automated agent import without user approval.
 
 ## Safety limits and known limits
 
@@ -52,6 +56,9 @@ For the development host, open `NexusWorkbench/`; the root [README](../README.md
 - [Technical architecture](../Docs/TechnicalArchitecture.md)
 - [Delivery plan](../Docs/DeliveryPlan.md)
 - [Root README](../README.md)
+- [Release decisions and migration record](../Docs/log-2026-12-23-f2-release-decisions-and-migration.md)
+- [MIT license](LICENSE.md)
+- [Third Party Notices](Third%20Party%20Notices.md)
 
 ## Provider credit
 

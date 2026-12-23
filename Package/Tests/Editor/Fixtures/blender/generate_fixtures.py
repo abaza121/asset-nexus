@@ -1,4 +1,4 @@
-"""Generates the committed .blend fixtures for Asset Explorer tests.
+"""Generates the committed .blend fixtures for Asset Nexus tests.
 
 Run with a supported Blender executable, for example:
   blender.exe --background --factory-startup --disable-autoexec --python generate_fixtures.py -- <output-dir>

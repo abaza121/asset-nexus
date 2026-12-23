@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     internal sealed class BlenderToolStatus
     {
@@ -342,7 +342,7 @@ namespace Example.AssetExplorer
                 int patch = match.Groups[3].Success ? int.Parse(match.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
                 string version = major + "." + minor + "." + patch;
                 if (!IsSupported(major, minor))
-                    return Blocked(executablePath, "Blender " + version + " is unsupported; Asset Explorer requires " + SupportedRangeText + ". Install a supported version and configure it in Provider settings.");
+                    return Blocked(executablePath, "Blender " + version + " is unsupported; Asset Nexus requires " + SupportedRangeText + ". Install a supported version and configure it in Provider settings.");
                 return new BlenderToolStatus { Available = true, ExecutablePath = executablePath, Version = version, Major = major, Minor = minor, Patch = patch };
             }
             finally
@@ -421,7 +421,7 @@ namespace Example.AssetExplorer
             }
             catch (Exception) { }
             if (string.IsNullOrWhiteSpace(packageRoot))
-                throw new InvalidOperationException("Cannot resolve the Asset Explorer package path for Blender helper scripts.");
+                throw new InvalidOperationException("Cannot resolve the Asset Nexus package path for Blender helper scripts.");
             string path = Path.GetFullPath(Path.Combine(packageRoot, "Editor", "Import", "Blender", fileName));
             if (!File.Exists(path)) throw new FileNotFoundException("Blender helper script is missing: " + fileName, path);
             return path;

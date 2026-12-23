@@ -6,11 +6,11 @@ using System.Threading;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     public static class AssetExplorerCliCommands
     {
-        [CliCommand("asset_explorer", "search", "Search enabled local, Poly Haven and hosted asset catalogs", MainThreadRequired = true, Effect = CommandEffect.ReadOnly)]
+        [CliCommand("asset_nexus", "search", "Search enabled local, Poly Haven and hosted asset catalogs", MainThreadRequired = true, Effect = CommandEffect.ReadOnly)]
         public static string Search(
             [CliArg("query", "Search terms", Required = true)] string query)
         {
@@ -28,7 +28,7 @@ namespace Example.AssetExplorer
             }, Formatting.Indented);
         }
 
-        [CliCommand("asset_explorer", "inspect", "Inspect an asset by providerId:assetId", MainThreadRequired = true, Effect = CommandEffect.ReadOnly)]
+        [CliCommand("asset_nexus", "inspect", "Inspect an asset by providerId:assetId", MainThreadRequired = true, Effect = CommandEffect.ReadOnly)]
         public static string Inspect(
             [CliArg("id", "Stable global asset ID", Required = true)] string id)
         {
@@ -40,7 +40,7 @@ namespace Example.AssetExplorer
             }, Formatting.Indented);
         }
 
-        [CliCommand("asset_explorer", "import_asset", "Import a resolved variant (including declared bundles) by asset ID and variant ID", MainThreadRequired = true, Effect = CommandEffect.Destructive)]
+        [CliCommand("asset_nexus", "import_asset", "Import a resolved variant (including declared bundles) by asset ID and variant ID", MainThreadRequired = true, Effect = CommandEffect.Destructive)]
         public static string ImportAsset(
             [CliArg("id", "Stable global asset ID", Required = true)] string id,
             [CliArg("variant", "Variant ID", Required = true)] string variant)

@@ -7,7 +7,7 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     [Serializable]
     internal sealed class AnnotationDocument
@@ -60,7 +60,7 @@ namespace Example.AssetExplorer
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("Asset Explorer: annotation load failed: " + ex.Message);
+                Debug.LogWarning("Asset Nexus: annotation load failed: " + ex.Message);
                 primaryRequiresPreservation = true;
                 preservedCorruptPath = TryPreserveCorrupt(path, "annotation file");
                 if (File.Exists(backupPath))
@@ -68,12 +68,12 @@ namespace Example.AssetExplorer
                     try
                     {
                         var recovered = ReadDocument(backupPath);
-                        Debug.LogWarning("Asset Explorer: recovered annotations from backup " + backupPath + ".");
+                        Debug.LogWarning("Asset Nexus: recovered annotations from backup " + backupPath + ".");
                         return recovered;
                     }
                     catch (Exception backupEx)
                     {
-                        Debug.LogWarning("Asset Explorer: annotation backup load failed: " + backupEx.Message);
+                        Debug.LogWarning("Asset Nexus: annotation backup load failed: " + backupEx.Message);
                         TryPreserveCorrupt(backupPath, "annotation backup");
                     }
                 }
@@ -140,12 +140,12 @@ namespace Example.AssetExplorer
             {
                 string target = NextPreservedPath(sourcePath);
                 File.Copy(sourcePath, target, false);
-                Debug.LogWarning("Asset Explorer: preserved corrupt " + label + " as " + target + ".");
+                Debug.LogWarning("Asset Nexus: preserved corrupt " + label + " as " + target + ".");
                 return target;
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("Asset Explorer: could not preserve corrupt " + label + ": " + ex.Message);
+                Debug.LogWarning("Asset Nexus: could not preserve corrupt " + label + ": " + ex.Message);
                 return null;
             }
         }
@@ -180,7 +180,7 @@ namespace Example.AssetExplorer
             string target = NextPreservedPath(path);
             File.Copy(path, target, false);
             preservedCorruptPath = target;
-            Debug.LogWarning("Asset Explorer: preserved corrupt annotation file as " + target + ".");
+            Debug.LogWarning("Asset Nexus: preserved corrupt annotation file as " + target + ".");
         }
 
         public AssetAnnotation Get(string globalId) =>

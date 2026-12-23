@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     public sealed class PolyHavenProvider : IAssetCatalogProvider, ICacheInvalidatingProvider
     {

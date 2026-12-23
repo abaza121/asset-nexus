@@ -7,7 +7,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace Example.AssetExplorer.Tests
+namespace Sahara.AssetNexus.Tests
 {
     public sealed class HostedDependencyTests
     {

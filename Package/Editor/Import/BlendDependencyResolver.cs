@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // Local .blend inspection discovers only explicit external image references beneath
     // the selected .blend directory. It never scans folders or copies the source file.

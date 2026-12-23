@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Example.AssetExplorer.Editor.Tests")]
+[assembly: InternalsVisibleTo("Sahara.AssetNexus.Editor.Tests")]

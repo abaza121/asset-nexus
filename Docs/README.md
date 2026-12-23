@@ -1,8 +1,8 @@
 # Asset Nexus documentation
 
-Asset Nexus is the provisional working name for a Unity Editor asset explorer spanning local folders, Poly Haven, and configurable hosted JSON catalogs. The existing package still uses **Asset Explorer MVP**, `com.example.asset-explorer`, and `Example.AssetExplorer`; this documentation does not rename those identifiers.
+Asset Nexus is the selected name for a Unity Editor asset explorer spanning local folders, Poly Haven, and configurable hosted JSON catalogs. The package uses `com.sahara.asset-nexus` and `Sahara.AssetNexus`; the 2026-12-23 release decisions and migration are recorded in [the migration log](log-2026-12-23-f2-release-decisions-and-migration.md).
 
-Current status (updated 2026-12-23): read [Current state](CurrentState.md) for what works and current limits, [Testing](Testing.md) for commands and latest results, and [Delivery plan](DeliveryPlan.md) for done/open work. The foundation and dated sections below are historical records; dated logs under `Docs/log-*.md` retain earlier evidence.
+Current status (updated 2026-12-23): read [Current state](CurrentState.md) for what works and current limits, [Testing](Testing.md) for commands and latest results, and [Delivery plan](DeliveryPlan.md) for done/open work. The release decisions and data migration are in [the migration log](log-2026-12-23-f2-release-decisions-and-migration.md). The foundation and dated sections below are historical records; dated logs under `Docs/log-*.md` retain earlier evidence.
 
 Baseline inspected: **2026-11-14**. Source has been inspected; Unity compilation, provider availability, and end-to-end behavior have not been verified in this session.
 
@@ -48,7 +48,7 @@ Use actual code and manifests for current behavior, this foundation for proposed
 - **Proposed:** a working decision or future acceptance target awaiting product validation.
 - **Unverified:** requires execution, measurement, legal/name review, or user confirmation.
 
-This session creates documentation only. The public name, distribution/license policy, priority of additional providers, and supported Unity version matrix remain open decisions.
+The public name, package ID, MIT license and Windows-only first platform were decided on 2026-12-23. Publishing/distribution, additional provider priority and later platform expansion remain open.
 
 The proposed architecture retention decision is recorded in [ADR 0001](decisions/0001-editor-package-and-project-local-data.md); it preserves the observed baseline while making its trade-offs explicit.
 

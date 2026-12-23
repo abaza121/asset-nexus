@@ -6,7 +6,7 @@ Date: 2026-11-15.
 
 ## Objective and confirmed scope
 
-Import the selected model together with its required companion files through the existing Unity Asset Explorer. The user explicitly chose **both** workflows for the first version:
+Import the selected model together with its required companion files through the existing Asset Nexus window in Unity. The user explicitly chose **both** workflows for the first version:
 
 1. Declared companion files from Poly Haven and hosted JSON catalogs.
 2. Local OBJ → MTL → texture discovery.
@@ -125,7 +125,7 @@ From `NexusWorkbench/`, with the Editor stopped outside Play Mode:
 ```powershell
 unity command script recompile --format json
 unity command script recompile_status --format json
-unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json
+unity command test run --mode editor --filter-type Assembly --filter Sahara.AssetNexus.Editor.Tests --async-tests true --format json
 unity command test status --format json
 unity command console status --format json
 ```

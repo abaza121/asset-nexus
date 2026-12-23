@@ -3,7 +3,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     internal static class DependencyMetadata
     {

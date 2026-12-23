@@ -1,4 +1,4 @@
-"""Read-only Blender .blend inspection for Asset Explorer.
+"""Read-only Blender .blend inspection for Asset Nexus.
 
 Run only through BlenderToolchain with --background --factory-startup --disable-autoexec
 and isolated user directories. This script never saves or modifies the .blend file and

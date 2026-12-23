@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // One manifest URL = one provider. Supports multiple independent hosted catalogs.
     public sealed class HostedJsonProvider : IAssetCatalogProvider, ICacheInvalidatingProvider

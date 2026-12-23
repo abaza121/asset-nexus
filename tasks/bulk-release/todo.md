@@ -5,7 +5,7 @@ Plan and shared contracts (K1-K3): [plan.md](plan.md). Tick a box only with evid
 **Standard gates**
 - *Server:* `cargo fmt -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --locked`, `cargo test --locked`, all with `--manifest-path Server/Cargo.toml`.
 - *Admin:* `npm --prefix Admin run` `typecheck`, `lint`, `test -- --run`, `build`, `test:agent-contract`, `test:capture`, `test:e2e`.
-- *Unity:* clean recompile and the full `Example.AssetExplorer.Editor.Tests` assembly in `NexusWorkbench`.
+- *Unity:* clean recompile and the full `Sahara.AssetNexus.Editor.Tests` assembly in `NexusWorkbench`.
 
 ## Coordinator
 
@@ -90,5 +90,7 @@ A5 evidence (2026-12-23, logs and `auto-tag-review.png` in `TestResults/bulk-rel
 F1 evidence (2026-12-23; local evidence under `TestResults/f1c/`): the Server handover library exposed 206 active assets over 2 pages with `swatch.png` archived; Unity's hosted provider and real window loaded all 206 unique active assets once and showed `swatch.png` absent. Dashboard tags `journey, handover` were visible in details for `supply_crate.obj`, `rail_crate.fbx` and `icon.png`; a real-window batch import with remote imports explicitly enabled imported all three (7 files) into unique output folders with URP/Lit OBJ/FBX material/texture bindings and per-file provenance SHA-256 matching the server files. Archiving `picture.png` and Refresh dropped 206 to 205; restoring it and Refresh returned 206; the finished-batch screenshot was inspected. F1c added provider-tag display and default batch provenance-store regressions; final full EditMode run from a short-path copy passed 328/328 (0 `.meta` errors); relative link check passed for all 59 Markdown files.
 
 ### F2 Release decisions
-- [ ] **R1 (user):** public name and package ID, code license, supported platforms.
-- [ ] The decisions are applied with a migration that keeps existing settings, annotations and provenance.
+- [x] **R1 (user, 2026-12-23):** package ID `com.sahara.asset-nexus`, public name Asset Nexus, MIT license, Windows only for the first release. AI tagging uses a local model in LM Studio (task A6).
+- [x] The decisions are applied with a migration that keeps existing settings, annotations and provenance.
+
+F2 evidence (2026-12-23, local evidence under `TestResults/f2/`): package ID `com.sahara.asset-nexus`, name Asset Nexus, namespace `Sahara.AssetNexus`, assemblies `Sahara.AssetNexus.Editor` / `Sahara.AssetNexus.Editor.Tests`, menu `Window > Asset Nexus`, window title Asset Nexus, User-Agent `AssetNexus/0.1`, CLI group `asset_nexus`, MIT LICENSE at root and `Package/LICENSE.md`, Windows-only first release tested on Windows 11. Stored paths (`ProjectSettings/AssetExplorerSettings.asset`, `ProjectSettings/AssetExplorer/`, `Library/AssetExplorer/`) and provider IDs stayed unchanged. Old-version files from commit c5ced50 in a disposable short-path copy loaded in the new build: settings values preserved, annotations/collections/comments/custom metadata and provenance preserved and correct after saving; old saved layout opened the new window without error. `LegacyDataCompatibilityTests` 3/3; full EditMode 331/331 from a short-path copy with 0 `.meta` errors; optional CLI sample compiled and discovered `asset_nexus search|inspect|import_asset`; real-window menu check (local search, single import, batch import of two, annotation save, reopen, records verified) passed; link check passed for all Markdown files.

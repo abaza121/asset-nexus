@@ -1,0 +1,13 @@
+{
+  "name": "Sahara.AssetNexus.Editor.Tests",
+  "rootNamespace": "Sahara.AssetNexus.Tests",
+  "references": [
+    "Sahara.AssetNexus.Editor"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

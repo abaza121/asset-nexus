@@ -2,7 +2,7 @@
 
 All four data files in this directory are self-authored for Asset Nexus and dedicated to CC0-1.0. The cube uses a generated 2 by 2 orange diffuse texture; it contains no third-party art. The parent catalog remains the standalone example.
 
-Serve this whole directory from an HTTPS static host, preserving subdirectories. For local verification, a loopback HTTP static server is also permitted. Add its `catalog.json` URL to the Asset Explorer Provider settings and apply. Search **Textured Crate**, select `obj-textured`, and review the three paths and sizes. Model/material/texture downloads start only after **Import into project**. Remote file imports must first be explicitly enabled in Provider settings; they are off by default.
+Serve this whole directory from an HTTPS static host, preserving subdirectories. For local verification, a loopback HTTP static server is also permitted. Add its `catalog.json` URL to the Asset Nexus Provider settings in Unity and apply. Search **Textured Crate**, select `obj-textured`, and review the three paths and sizes. Model/material/texture downloads start only after **Import into project**. Remote file imports must first be explicitly enabled in Provider settings; they are off by default.
 
 The primary declares `path`, `url`, `sizeBytes` and `md5`. Its structured `dependencies` array uses the same fields for `materials/crate.mtl` and `textures/base_color.png`. URLs resolve against the manifest URL. `crate.obj` names its MTL explicitly; the MTL uses a safe relative `../textures/base_color.png` reference inside the bundle. Missing size/checksum fields are optional and remain unknown, rather than being invented.
 
