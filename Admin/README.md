@@ -123,7 +123,7 @@ Worker evidence is written under the server state directory, never into the asse
 | `npm --prefix Admin run test:capture` | Capture controls/page/worker Playwright suites. |
 | `npm --prefix Admin run test:e2e` | Playwright suites against disposable real Rust state/processes. Needs the built server binary, built `Admin/dist/`, and the workspace sample fixtures read by `e2e/fixture.ts`. Run from the workspace root. |
 | `npm --prefix Admin run capture-worker -- --server ORIGIN --token-file PATH` | Optional browser screenshot worker. |
-| `npm --prefix Admin run auto-tag -- [options]` | Opt-in command-line auto-tagging tool (help: `--help`). |
+| `npm --prefix Admin run auto-tag -- [options]` | Opt-in command-line auto-tagging tool; LM Studio is the default local provider, Anthropic is optional (help: `--help`). |
 
 `Admin/test-results/`, `playwright-report/`, `dist/`, `.auto-tag/`, and `node_modules/` are local evidence/build outputs ignored by `Admin/.gitignore`.
 
@@ -134,8 +134,8 @@ Worker evidence is written under the server state directory, never into the asse
 - **Newer review data.** A newer annotation version or asset revision blocks Accept and says why. Unsaved edits stay visible.
 - **Refresh review.** Refresh review asks only when there are unsaved edits. After confirmation it reloads the suggestion, asset and annotation, then rebuilds the form from the fresh values.
 - **Unknown licenses.** Assets keep `license: "unknown"` unless an explicit contract changes it. Local availability and reviewed tags are not license verification.
-- **AI is opt-in outside the server and dashboard.** The server and built dashboard bundle configure or call no cloud account, model key, or inference service. External agents may submit drafts through the local authenticated API. The reference `Server/examples/annotate.ts` submits supplied tags only for review plumbing and performs no model inference. The capture worker produces screenshots, not captions. Only the separately invoked `Admin/tools/auto-tag.ts` CLI can call Anthropic, through the SDK's own credential resolution, and only with `--consent-send-images`.
-- **AI live runs.** Live model runs are not done. Tests use a fake model or a local fake HTTP endpoint.
+- **AI is opt-in and local by default.** The server and built dashboard bundle configure or call no cloud account, model key, or inference service. External agents may submit drafts through the local authenticated API. The reference `Server/examples/annotate.ts` submits supplied tags only for review plumbing and performs no model inference. The capture worker produces screenshots, not captions. Only the separately invoked `Admin/tools/auto-tag.ts` CLI calls a model. It defaults to LM Studio on loopback; Anthropic is explicit with `--provider anthropic` and requires `--consent-send-images`.
+- **AI live runs.** No live LM Studio or Anthropic model run was done for this work. Tests use a fake model, a local fake LM Studio HTTP server, or a local fake Anthropic HTTP endpoint.
 - **Uploaded model companions.** Add asset keeps the primary file input and adds an optional flat multi-file companion picker for `.obj`/`.fbx`/`.blend` primaries. Companion extensions are `png/jpg/jpeg/tga` for all three, plus `mtl` only for `.obj`, with count and aggregate size checked. Retained intent survives cancel/retry with the same idempotency key.
 - **Companion upload and preview.** Upload sends one `file` plus `companion` multipart parts. The viewer fetches only declared same-origin `/files/{id}/companions` entries. It maps FBX texture references by path/basename, then falls back deterministically to unique role-matched uploaded images (base color/normal/roughness/metallic). OBJ browser preview remains the neutral fallback.
 - **`.blend` assets.** `.blend` shows an explicit neutral placeholder with no client-side parsing or external fetch. The original-file download is `/files/{id}.blend`. Browser capture is disabled with an explicit message, and the server rejects capture with `422 UNSUPPORTED_CAPTURE`. Original `.blend` bytes stay unchanged on the server for download/edit/re-upload or rescan. Capture workers allowlist only the job asset's companion paths.
@@ -200,20 +200,94 @@ Worker evidence is written under the server state directory, never into the asse
 
 ## Opt-in AI auto-tagging tool
 
-- Command: `npm --prefix Admin run auto-tag -- --server ORIGIN --token-file PATH [--limit N] [--asset ID]... [--model NAME] [--state-file PATH] [--dry-run] [--consent-send-images]`.
-- It lives under `Admin/tools/` and is the only importer of `@anthropic-ai/sdk` `1.25.0` (exact devDependency). The dashboard bundle contains no Anthropic SDK code.
-- It selects available, unarchived `obj`, `fbx`, `png`, `jpg` and `jpeg` assets with no reviewed tags and no pending suggestion from this agent for the current revision.
-- It pages the library or inspects repeated `--asset` ids. It prints selected/skipped assets with reasons and stops inspecting once `--limit` assets are selected, printing how many assets were not inspected. Limit defaults to 10 (maximum 100).
-- Before sending it prints provider (Anthropic API), the claimed destination (default `https://api.anthropic.com`, or `ANTHROPIC_BASE_URL` when set), requested model (default `claude-opus-5-6`), asset count, maximum image count, that screenshots leave this computer, the Claude Opus 5.6 30-day retention notice only for that model (other models say retention rules were not checked), and that only rendered screenshots are sent (no asset names, paths, ids or other identifying information).
-- `--dry-run` prints selection and summary, creates no captures, writes no state and constructs no model client. Without `--consent-send-images`, a non-dry run exits non-zero after the summary and sends nothing. Consent is never stored.
-- The model name comes from `--model`/default, is passed to the adapter and is requested in the API body. The answering `response.model` is recorded.
-- Before capture, state write or request, the tool creates the client and waits for the SDK's lazy credential-profile resolution. If `checkCredentials` is false it fails with the sign-in/API-key message. It compares resolved `client.baseURL`, including a profile-adopted base URL, with the printed destination. On mismatch it stops and prints both destinations without creating captures or sending.
-- Credential-profile resolution is tested with a made-up temporary configuration folder, never the real profile, and sends no request.
-- For each asset, one at a time, it creates or reuses a capture through the shared `Server/examples/agent-client.ts` (also used by `annotate.ts`). It polls every 3 seconds for up to 720 polls (about 36 minutes, covering the 60-second job deadline and the 32-job queue plus active jobs). A 429 while polling is a wait/retry, not a failed asset.
-- It downloads and verifies each evidence PNG (2 MiB/streamed SHA-256). It asks the model with base64 images before the fixed prompt.
-- Model output validation uses the server tag rules (`normalizeTagList` NFKC/whitespace/control/case rules, 1-32 tags, 4,000-character/control-checked description, confidence 0..1). It submits one agent suggestion with the capture id and the model named in the response.
-- Requests use `client.beta.messages.parse` with `output_config.format` from `betaZodOutputFormat` (safe parse wrapper keeps stop_reason observable), `max_tokens: 16000`, `output_config.effort: "low"`, `betas: ["server-side-fallback-2026-07-01"]` and `fallbacks: "default"`. No temperature/top_p/top_k/thinking/tool_choice/tools are sent. The API response decides whether the chosen model accepts low effort/fallback.
-- Refusal, `max_tokens`, `schema_enforcement_failed` (retried once), malformed/cut-off output and validation failures fail only that asset.
-- SDK typed 400 (including missing credit or an organization without required data retention), 404, authentication, permission, billing, connection failure after SDK retries and residual rate-limit errors are fatal and stop the run with a rerun hint where relevant. API errors show status, API error type and message, never headers or credentials. 5xx server errors show the API type/message and stop the run after two consecutive ones. There is no second retry loop beyond the SDK.
-- State file defaults to `Admin/.auto-tag/state.json`, Git-ignored in its own folder so Playwright's `test-results/` cleanup cannot delete it. It is atomic, records the server origin and refuses a missing or mismatched origin with a clear message. It records per asset/revision the idempotency keys, capture id, validated result, answering model and suggestion id, never tokens or image data.
-- Reruns reuse a succeeded capture or stored validated result without paying for the model again. They resubmit with the same suggestion key after lost answers, skip existing pending/suggested state, and report revision/annotation-version changes before starting fresh on the next run.
+`npm --prefix Admin run auto-tag -- --server ORIGIN --token-file PATH [options]` lives under `Admin/tools/`.
+It is the only importer of `@anthropic-ai/sdk` `1.25.0` (exact devDependency). The dashboard bundle contains no Anthropic SDK code.
+The LM Studio adapter uses built-in `fetch` and adds no dependency.
+
+Options:
+
+- `--provider lmstudio|anthropic`: default `lmstudio` (local).
+- `--model-server URL`: LM Studio base URL. Default `http://127.0.0.1:1234`. Loopback addresses only; redirects are not followed.
+- `--model NAME`: model to request. Default `qwen/qwen3-vl-4b` for lmstudio, `claude-opus-5-6` for anthropic.
+- `--limit N`: maximum assets to select (default 10, max 100).
+- `--asset ID`: restrict selection to an asset id (repeatable).
+- `--state-file PATH`: resumable state for this server (default `Admin/.auto-tag/state.json`).
+- `--dry-run`: print selection and summary; construct no model client; create no captures and no state.
+- `--consent-send-images`: required for anthropic; not required for lmstudio.
+
+### LM Studio setup (default)
+
+1. Install LM Studio and open its Developer tab.
+2. Download the model yourself, for example: `lms get qwen/qwen3-vl-4b` (or use the LM Studio UI).
+3. Load it yourself with an 8192-token context: `lms load qwen/qwen3-vl-4b -c 8192 --parallel 1`.
+4. Start the local server: `lms server start` (or the Developer tab Start server toggle). It listens on `http://127.0.0.1:1234` by default.
+5. For a different port or loopback address, pass `--model-server http://127.0.0.1:PORT`. Non-loopback addresses are refused.
+6. If LM Studio authentication is enabled (LM Studio 0.4.0+), create a token in Developer page > Server Settings > Manage Tokens and set `LM_API_TOKEN` in the environment. The tool reads only `LM_API_TOKEN`, sends it only to the loopback address shown in the summary, and never prints it. LM Studio may require the token even for model-list requests. A missing token says to set `LM_API_TOKEN`; a refused token says the API token was refused and names the token settings page. Both stop before captures.
+7. Dry run:
+
+```powershell
+npm --prefix Admin run auto-tag -- --server http://127.0.0.1:8787 --token-file "<agent-token-file>" --dry-run
+```
+
+8. Real run (no consent flag is needed for LM Studio):
+
+```powershell
+npm --prefix Admin run auto-tag -- --server http://127.0.0.1:8787 --token-file "<agent-token-file>" --limit 3
+```
+
+The tool never runs `lms` to download or load a model. If the default model is unavailable or cannot read images, it stops before captures and lists available image-capable models with the exact `--model <value>` to use. You may run `lms get <model>` and `lms load <model>` yourself, then pass `--model <value>`.
+The current LM Studio docs were read on 2026-12-23: OpenAI-compatible chat completions and structured output, the model list (`/api/v1/models` with `capabilities.vision`, falling back to `/v1/models`), API tokens, and LM Link.
+
+### Context budget for the default model
+
+A model capture has four 1024×1024 views. With Qwen3-VL's visual tokens (about 1,024 tokens per view at 32×32 pixels; even the Qwen2-VL-style 28×28 mapping gives about 1,338 per view) four views are about 4,096–5,352 image tokens. The prompt is short and `max_tokens` is 1,024, so the request fits an 8,192-token context with room for the chat template. Load the default model with `lms load qwen/qwen3-vl-4b -c 8192 --parallel 1`.
+
+### Where LM Studio images go
+
+The LM Studio summary says rendered screenshots go to LM Studio at the chosen model-server address on this computer and to no cloud service from this tool.
+LM Studio's LM Link documentation says requests made to localhost can be served by a model running on another linked device on the network. The tool only connects to the loopback address and cannot verify which linked device LM Studio actually uses; if LM Link is configured, images may be processed on a linked device you own. No cloud service is called by this tool.
+
+### LM Studio request behavior
+
+- One request at a time. Request body: `POST /v1/chat/completions` with `model`, images as `image_url` data URLs (`data:image/png;base64,...`) followed by the prompt text, `temperature: 0`, `max_tokens: 1024`, `stream: false`, and `response_format` of type `json_schema` with a tags/description/confidence schema.
+- Progress is printed per asset. Suggested tags and elapsed time are printed per asset.
+- Default request timeout is 180 seconds because local models can be slow. A timeout or connection loss stops the run.
+- Only `choices[0].message.content` is parsed. `reasoning_content`, `reasoning` fields and leading `<think>...` blocks are ignored or stripped, so reasoning text does not enter tags or description.
+- Malformed or cut-off (`finish_reason: "length"`) answers are typed failures for that asset and are retried once at most.
+- The existing output validation remains the last word: server tags rules (`normalizeTagList` NFKC/whitespace/control/case, 1-32 tags up to 64 chars), description up to 4,000 characters with control checks, confidence 0..1.
+- Suggestions record the provider and real model name as `provider:model` (for example `lmstudio:qwen/qwen3-vl-4b`), truncated to the server's 128-character model limit with control characters removed. The Review page shows this value.
+
+### Anthropic (explicit choice)
+
+Use `--provider anthropic --consent-send-images`.
+The default model is `claude-opus-5-6`.
+Credentials come from the SDK's own environment/profile chain; the key is never printed.
+The destination defaults to `https://api.anthropic.com` unless `ANTHROPIC_BASE_URL` or the resolved credential profile overrides it. The summary prints the destination, and the tool stops before captures or sending if the resolved client base URL differs.
+The 30-day data retention notice is shown only for Claude Opus 5.6; other models say their retention rules were not checked.
+Consent is required only for Anthropic and is never stored.
+Anthropic requests use `client.beta.messages.parse` with `output_config.format` from `betaZodOutputFormat` (safe parse wrapper keeps stop_reason observable), `max_tokens: 16000`, `output_config.effort: "low"`, `betas: ["server-side-fallback-2026-07-01"]` and `fallbacks: "default"`. No temperature/top_p/top_k/thinking/tool_choice/tools are sent. The API response decides whether the chosen model accepts low effort/fallback.
+Refusal, `max_tokens`, `schema_enforcement_failed` (retried once), malformed/cut-off output and validation failures fail only that asset. SDK typed 400 (including missing credit or an organization without required data retention), 404, authentication, permission, billing, connection failure after SDK retries and residual rate-limit errors stop the run with a rerun hint where relevant. API errors show status/type/message, never headers or credentials. 5xx errors stop after two consecutive ones. There is no second retry loop beyond the SDK.
+
+### Shared selection, state and output rules
+
+- Selection takes available, unarchived `obj`, `fbx`, `png`, `jpg` and `jpeg` assets with no reviewed tags and no pending suggestion from this agent for the current revision. It pages the library or inspects repeated `--asset` ids, prints selected/skipped reasons, stops inspecting once the limit is reached, and prints how many assets were not inspected.
+- The summary prints provider, destination, model, asset count, maximum image count, where images go, and that only rendered screenshots are sent (no asset names, paths, ids or other identifying information). `--dry-run` prints it without constructing a model or writing state.
+- For each asset, one at a time, the tool creates or reuses a capture through the shared `Server/examples/agent-client.ts` (also used by `annotate.ts`). It polls every 3 seconds for up to 720 polls (about 36 minutes, covering the 60-second job deadline and the 32-job queue plus active jobs). A 429 while polling waits and retries.
+- Evidence PNGs are downloaded and verified (2 MiB, streamed SHA-256) before being sent.
+- State defaults to `Admin/.auto-tag/state.json`, Git-ignored in its own folder so Playwright's `test-results/` cleanup cannot delete it. It is atomic mode 0600, stores the server origin, provider and model, and refuses a missing or mismatched origin with a clear message. It records per asset/revision the idempotency keys, capture id, validated result, provider, requested model, answering model and suggestion id, never tokens or image data.
+- Existing state files without provider/model fields still load safely.
+- If a saved unsubmitted answer was produced with a different provider or model, the tool prints a notice and starts fresh for that asset instead of reusing it.
+- Reruns reuse a succeeded capture or stored validated result without paying for the model again. They resubmit with the same suggestion key after lost answers, skip pending/suggested state, and start fresh after revision/annotation-version changes.
+
+### LM Studio live test command
+
+After LM Studio is running with an image-capable model loaded, run from the workspace root:
+
+```powershell
+node --import ./Admin/node_modules/tsx/dist/loader.mjs Admin/scripts/lmstudio-live-test.ts
+```
+
+Optional flags: `--model NAME` and `--model-server URL`.
+The script creates its own disposable server/root/state with 6 varied assets (OBJ, FBX, images and a generated pyramid OBJ), starts a capture worker, runs the auto-tag tool with a temporary state file, prints the suggested tags and time per asset, and removes only its temporary server/worker/library.
+It never starts LM Studio or runs `lms`, never downloads or loads a model, and never prints tokens.
+It needs the built debug server, built `Admin/dist/`, and Playwright Chromium. It was not run live against LM Studio for this change.
