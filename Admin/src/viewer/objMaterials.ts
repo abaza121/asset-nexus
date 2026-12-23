@@ -22,6 +22,7 @@ export interface ObjTextureReference {
 export interface ParsedObjMaterial {
   name: string;
   kd?: [number, number, number];
+  mapKdNamed?: boolean;
   mapKd?: ObjTextureReference;
   opacity?: number;
   alphaMap?: ObjTextureReference;
@@ -89,12 +90,53 @@ export function decodeBoundedLines(bytes: Uint8Array, maxBytes?: number): { line
   if (text.startsWith('\uFEFF')) text = text.slice(1);
   const encoder = new TextEncoder();
   const lines: string[] = [];
+  const cheapLimit = Math.floor(MAX_LINE_BYTES / 3);
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-    if (encoder.encode(line).length > MAX_LINE_BYTES) return { problem: 'OBJ/MTL line exceeds 64 KiB.' };
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes; only lines above this
+    // length need an actual encode to decide whether they exceed 64 KiB.
+    if (line.length > cheapLimit && encoder.encode(line).length > MAX_LINE_BYTES) {
+      return { problem: 'OBJ/MTL line exceeds 64 KiB.' };
+    }
     lines.push(line);
   }
   return { lines };
+}
+
+/**
+ * Decodes OBJ bytes for geometry display without creating a lines array, joining the text or
+ * encoding every line again. The returned strict problem describes why material references were
+ * not read (non-UTF-8 or a >64 KiB line); geometry is still decoded leniently for OBJLoader.
+ */
+export function decodeObjForViewer(bytes: Uint8Array): { text: string; problem?: string } {
+  let lineStart = 0;
+  let tooLong = false;
+  for (;;) {
+    const newline = bytes.indexOf(10, lineStart);
+    const end = newline < 0 ? bytes.length : newline;
+    let length = end - lineStart;
+    if (length > 0 && bytes[end - 1] === 13) length--;
+    if (length > MAX_LINE_BYTES) {
+      tooLong = true;
+      break;
+    }
+    if (newline < 0) break;
+    lineStart = newline + 1;
+  }
+  if (tooLong) {
+    return {
+      text: new TextDecoder('utf-8').decode(bytes),
+      problem: 'OBJ line exceeds 64 KiB; materials were not loaded and the geometry is shown neutrally.',
+    };
+  }
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+  } catch {
+    return {
+      text: new TextDecoder('utf-8').decode(bytes),
+      problem: 'OBJ is not valid UTF-8; materials were not loaded and the geometry is shown neutrally.',
+    };
+  }
 }
 
 function clamp01(value: number): number {
@@ -113,11 +155,16 @@ export function scanObjMaterialLibraries(objText: string): ObjMtllibScan {
   const warnings: string[] = [];
   let hasMtllib = false;
   let incomplete = false;
-  for (const rawLine of objText.split('\n')) {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    const trimmed = line.trimStart();
-    if (!trimmed.startsWith('mtllib') || (trimmed.length > 6 && !/\s/u.test(trimmed[6] ?? ''))) continue;
+  // Scan only mtllib lines instead of splitting a potentially huge OBJ into a lines array.
+  if (!objText.includes('mtllib')) return { hasMtllib, references, warnings, incomplete };
+  const pattern = /^[ \t]*mtllib(?=[ \t\r]|$)/gm;
+  for (let match = pattern.exec(objText); match; match = pattern.exec(objText)) {
     hasMtllib = true;
+    const lineEndIndex = objText.indexOf('\n', match.index);
+    const lineEnd = lineEndIndex < 0 ? objText.length : lineEndIndex;
+    let line = objText.slice(match.index, lineEnd);
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    const trimmed = line.trimStart();
     let tokens: string[];
     try {
       tokens = tokenize(trimmed);
@@ -260,6 +307,7 @@ export function parseMtl(
       : lower === 'map_ke' ? 'mapKe'
       : undefined;
     if (textureField) {
+      if (textureField === 'mapKd') current.mapKdNamed = true;
       const parsed = parseTextureReference(tokens, true);
       for (const warning of parsed.warnings) addWarning(`${warning.replace(/\.$/, '')} (material "${current.name}").`);
       if (!parsed.reference) {

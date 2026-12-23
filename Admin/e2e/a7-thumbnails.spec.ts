@@ -108,34 +108,98 @@ async function connect(page: Page) {
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
 }
 
-test('single recapture refreshes the library thumbnail after the old beige capture is kept', async ({ page, request }) => {
+function requestPath(url: string) {
+  const parsed = new URL(url, service.origin);
+  return parsed.pathname + parsed.search;
+}
+
+test('thumbnail refetch without a new capture keeps the picture; a recapture reloads it exactly once', async ({ page, request }) => {
   const asset = await uploadPlane('single-refresh.obj', [255, 0, 0]);
   const old = await addOldBeigeCapture(asset);
+  const basePreview = `/previews/${asset.id}/${asset.revision}.png`;
   const before = (await listAssets(request)).find(item => item.id === asset.id)!;
-  expect(before.thumbnailUrl).toBe(`/previews/${asset.id}/${asset.revision}.png`);
+  expect(before.thumbnailUrl).toBe(`${basePreview}?capture=${old.id}`);
   const oldPreview = PNG.sync.read(await (await request.get(service.origin + before.thumbnailUrl!)).body());
   expect(saturatedPixels(oldPreview)).toHaveLength(0);
 
   const previewRequests: string[] = [];
   page.on('request', req => {
-    const url = new URL(req.url());
-    if (url.pathname.startsWith('/previews/')) previewRequests.push(url.pathname + url.search);
+    const path = requestPath(req.url());
+    if (path.startsWith('/previews/')) previewRequests.push(path);
   });
   await connect(page);
   await page.getByLabel('Search assets', { exact: true }).fill('single-refresh');
-  await expect(page.getByRole('button', { name: 'single-refresh.obj', exact: true })).toBeVisible();
-  await expect(page.getByText('This saved capture used an older renderer')).toHaveCount(0);
-  await page.getByRole('button', { name: 'single-refresh.obj', exact: true }).click();
+  const card = page.getByRole('button', { name: 'single-refresh.obj', exact: true });
+  await expect(card).toBeVisible();
+  const thumbnail = card.getByTestId('asset-thumbnail');
+  await expect(thumbnail).toHaveAttribute('data-state', 'loaded');
+  const initialRequests = previewRequests.filter(path => path.startsWith(`/previews/${asset.id}/`));
+  expect(initialRequests.length).toBeGreaterThanOrEqual(1);
+  // Ignore the initial page/search mount; count only reload attempts from here on.
+  previewRequests.length = 0;
+
+  await page.evaluate(() => {
+    const element = document.querySelector('[data-testid="asset-thumbnail"]');
+    const states: string[] = [element?.getAttribute('data-state') ?? ''];
+    (window as unknown as { __thumbStates: string[] }).__thumbStates = states;
+    new MutationObserver(() => states.push(element?.getAttribute('data-state') ?? '')).observe(element!, { attributes: true, attributeFilter: ['data-state'] });
+  });
+
+  const assetsRefetch = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && url.pathname === '/api/v1/assets';
+  });
+  await page.getByRole('button', { name: 'Rescan folder', exact: true }).click();
+  await expect(page.getByText(/Rescan succeeded/)).toBeVisible();
+  await assetsRefetch;
+  await page.waitForTimeout(200);
+  // A list refetch with no new capture changed no thumbnail URL: no fetch and no placeholder.
+  expect(previewRequests.filter(path => path.startsWith(`/previews/${asset.id}/`))).toEqual([]);
+  await expect(thumbnail).toHaveAttribute('data-state', 'loaded');
+  await expect(thumbnail.locator('img')).toBeVisible();
+
+  await card.click();
   await expect(page.getByText(/Capture asset again to refresh the saved preview and library thumbnail for this revision/)).toBeVisible();
-  const previewPath = `/previews/${asset.id}/${asset.revision}.png`;
-  const beforeRequests = previewRequests.filter(url => url === previewPath).length;
+  const oldSrc = await thumbnail.locator('img').getAttribute('src');
+  let releasePreview!: () => void;
+  const previewGate = new Promise<void>(resolve => { releasePreview = resolve; });
+  let heldNewPreview = false;
+  await page.route('**/previews/**', async route => {
+    const target = new URL(route.request().url());
+    const capture = target.searchParams.get('capture');
+    if (capture && capture !== old.id) {
+      heldNewPreview = true;
+      await previewGate;
+    }
+    await route.continue();
+  });
   await page.getByRole('button', { name: 'Capture asset', exact: true }).click();
   await expect(page.getByText('Capture succeeded', { exact: true })).toBeVisible({ timeout: 45000 });
-  await expect(page.getByText(`This saved capture used an older renderer (three-187)`)).toHaveCount(0);
-  await expect.poll(() => previewRequests.filter(url => url === previewPath).length, { timeout: 10000 }).toBeGreaterThan(beforeRequests);
-  const refreshed = (await listAssets(request)).find(item => item.id === asset.id)!;
-  expect(refreshed.thumbnailUrl).toBe(previewPath);
-  const previewResponse = await request.get(service.origin + refreshed.thumbnailUrl!);
+  await expect.poll(() => heldNewPreview, { timeout: 10000 }).toBe(true);
+  // The old picture stays visible while the replacement preview request is still pending.
+  await expect(thumbnail).toHaveAttribute('data-state', 'loaded');
+  await expect(thumbnail.locator('img')).toBeVisible();
+  expect(await thumbnail.locator('img').getAttribute('src')).toBe(oldSrc);
+  releasePreview();
+
+  let refreshed: AssetItem | undefined;
+  await expect.poll(async () => {
+    refreshed = (await listAssets(request)).find(item => item.id === asset.id);
+    return refreshed?.thumbnailUrl ?? '';
+  }, { timeout: 10000 }).not.toBe(before.thumbnailUrl);
+  expect(refreshed!.thumbnailUrl).toBeTruthy();
+  const refreshedUrl = refreshed!.thumbnailUrl!;
+  expect(refreshedUrl.startsWith(basePreview + '?capture=')).toBe(true);
+  const newCapture = new URL(refreshedUrl, service.origin).searchParams.get('capture');
+  expect(newCapture).toBeTruthy();
+  expect(newCapture).not.toBe(old.id);
+  await expect.poll(() => previewRequests.filter(path => path === requestPath(refreshedUrl)).length, { timeout: 10000 }).toBe(1);
+  await expect.poll(async () => await thumbnail.locator('img').getAttribute('src'), { timeout: 10000 }).not.toBe(oldSrc);
+  await expect(thumbnail).toHaveAttribute('data-state', 'loaded');
+  const states = await page.evaluate(() => (window as unknown as { __thumbStates: string[] }).__thumbStates);
+  expect(states.every(state => state === 'loaded')).toBe(true);
+  expect(previewRequests.filter(path => path.startsWith('/previews/') && path.includes(asset.id))).toHaveLength(1);
+  const previewResponse = await request.get(service.origin + refreshedUrl);
   expect(previewResponse.headers()['cache-control']).toBe('no-store');
   const freshPreview = PNG.sync.read(await previewResponse.body());
   const redPixels = saturatedPixels(freshPreview).filter(([r, g, b]) => r > 100 && r > g * 1.5 && r > b * 1.5);
@@ -151,19 +215,23 @@ test('bulk capture refreshes several old model thumbnails and leaves their captu
   const oldGreen = await addOldBeigeCapture(green);
   const oldBlue = await addOldBeigeCapture(blue);
   const initial = await listAssets(request);
-  const oldUrls = new Map<string, string>([[green.id, `/previews/${green.id}/${green.revision}.png`], [blue.id, `/previews/${blue.id}/${blue.revision}.png`]]);
+  const oldUrls = new Map<string, string>([
+    [green.id, `/previews/${green.id}/${green.revision}.png?capture=${oldGreen.id}`],
+    [blue.id, `/previews/${blue.id}/${blue.revision}.png?capture=${oldBlue.id}`],
+  ]);
   for (const asset of [green, blue]) expect(initial.find(item => item.id === asset.id)?.thumbnailUrl).toBe(oldUrls.get(asset.id));
 
   const previewRequests: string[] = [];
   page.on('request', req => {
-    const url = new URL(req.url());
-    if (url.pathname.startsWith('/previews/')) previewRequests.push(url.pathname + url.search);
+    const path = requestPath(req.url());
+    if (path.startsWith('/previews/')) previewRequests.push(path);
   });
   await connect(page);
   await page.getByLabel('Search assets', { exact: true }).fill('bulk-refresh');
   await expect(page.getByText('2 assets', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('asset-thumbnail')).toHaveCount(2);
+  for (const thumb of await page.getByTestId('asset-thumbnail').all()) await expect(thumb).toHaveAttribute('data-state', 'loaded');
   for (const name of ['bulk-refresh-green.obj', 'bulk-refresh-blue.obj']) await page.getByLabel('Select ' + name, { exact: true }).check();
-  const beforeCounts = new Map<string, number>([[green.id, previewRequests.filter(url => url === oldUrls.get(green.id)).length], [blue.id, previewRequests.filter(url => url === oldUrls.get(blue.id)).length]]);
   await page.getByRole('button', { name: 'Capture assets', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Bulk action panel' });
   await expect(panel).toContainText("Successful model captures refresh each model's library thumbnail for this revision.");
@@ -172,12 +240,15 @@ test('bulk capture refreshes several old model thumbnails and leaves their captu
 
   const expectedHues = new Map<string, number>([[green.id, 120], [blue.id, 240]]);
   for (const asset of [green, blue]) {
-    const previewPath = oldUrls.get(asset.id)!;
-    const beforeRequests = beforeCounts.get(asset.id)!;
-    await expect.poll(() => previewRequests.filter(url => url === previewPath).length, { timeout: 10000 }).toBeGreaterThan(beforeRequests);
-    const refreshed = (await listAssets(request)).find(item => item.id === asset.id)!;
-    expect(refreshed.thumbnailUrl).toBe(previewPath);
-    const png = PNG.sync.read(await (await request.get(service.origin + refreshed.thumbnailUrl!)).body());
+    let refreshed: AssetItem | undefined;
+    await expect.poll(async () => {
+      refreshed = (await listAssets(request)).find(item => item.id === asset.id);
+      return refreshed?.thumbnailUrl ?? '';
+    }, { timeout: 10000 }).not.toBe(oldUrls.get(asset.id));
+    const previewUrl = refreshed!.thumbnailUrl!;
+    expect(previewUrl.startsWith(`/previews/${asset.id}/${asset.revision}.png?capture=`)).toBe(true);
+    await expect.poll(() => previewRequests.filter(path => path === requestPath(previewUrl)).length, { timeout: 10000 }).toBe(1);
+    const png = PNG.sync.read(await (await request.get(service.origin + previewUrl)).body());
     const pixels = saturatedPixels(png);
     const targetHue = expectedHues.get(asset.id)!;
     const matching = pixels.filter(([r, g, b]) => {

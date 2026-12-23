@@ -4,8 +4,8 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { MAX_MATERIAL_BYTES, MAX_PATH_CHARS, resolveReference } from '../lib/objReferences';
 import {
   buildCompanionPathMap,
-  decodeBoundedLines,
   decodeMaterialLibrary,
+  decodeObjForViewer,
   DEFAULT_MATERIAL_ROUGHNESS,
   MAX_OBJ_COMPANIONS,
   parseMtl,
@@ -353,9 +353,8 @@ function imageMime(extension:string){
 }
 
 async function loadObjAsset(bytes:Uint8Array,assetId:string,signal:AbortSignal,options:LoadAssetOptions={}):Promise<THREE.Object3D>{
- const decoded=decodeBoundedLines(bytes);
- if(decoded.problem)throw new Error(decoded.problem);
- const objText=(decoded.lines??[]).join('\n');
+ const decoded=decodeObjForViewer(bytes);
+ const objText=decoded.text;
  const modelBaseParts=options.origin==='scan'&&options.relativePath?options.relativePath.split('/').slice(0,-1):[];
  const warnings:string[]=[];
  let incomplete=false;
@@ -374,86 +373,92 @@ async function loadObjAsset(bytes:Uint8Array,assetId:string,signal:AbortSignal,o
   }
  };
  try{
-  const scan=scanObjMaterialLibraries(objText);
-  for(const warning of scan.warnings)addWarning(warning);
-  if(scan.incomplete)markIncomplete();
   const definitions=new Map<string,ParsedObjMaterial>();
   const byPath=new Map<string,CompanionItem>();
-  if(!scan.hasMtllib){
-   addWarning('OBJ does not reference an MTL material library.');
+  let noMtlDeclared=false;
+  if(decoded.problem){
+   addWarning(decoded.problem);
    markIncomplete();
   }else{
-   const candidateRefs:string[]=[];
-   for(const reference of scan.references){
-    const resolved=resolveReference(reference,modelBaseParts);
-    if('error' in resolved){addWarning(resolved.error);markIncomplete();continue;}
-    if(modelBaseParts.length>0){const prefix=modelBaseParts.join('/');if(resolved.relPath!==prefix&&!resolved.relPath.startsWith(prefix+'/')){addWarning('Reference escapes the model directory: '+reference);markIncomplete();continue;}}
-    if(resolved.relPath.length>MAX_PATH_CHARS){addWarning(`Reference exceeds ${MAX_PATH_CHARS} characters: ${reference}`);markIncomplete();continue;}
-    if(extensionOf(resolved.relPath)!=='mtl'){addWarning(`Unsupported material library (expected .mtl): ${reference}`);markIncomplete();continue;}
-    candidateRefs.push(reference);
-   }
-   if(candidateRefs.length>0){
-    let companions:CompanionItem[]=[];
-    try{
-     companions=await loadCompanionManifest(assetId,signal);
-    }catch(error){
-     if(signal.aborted)throw new Error('Canceled.',{cause:error});
-     addWarning('Companion manifest unavailable: '+companionsMessage(error));
-     markIncomplete();
-    }
-    if(signal.aborted)throw new Error('Canceled.');
-    const map=buildCompanionPathMap(companions);
-    const mtlItems=new Map<string,CompanionItem>();
-    for(const reference of candidateRefs){
-     const resolved=resolveExactCompanion(reference,modelBaseParts,map,modelBaseParts);
-     if(!resolved.item){addWarning(resolved.error??`Material library is missing: ${reference}`);markIncomplete();continue;}
-     mtlItems.set(resolved.item.path,resolved.item);
-    }
-    for(const item of map.values())byPath.set(item.path,item);
-    for(const item of mtlItems.values()){
-     if(usedPaths.has(item.path))continue;
-     if(usedPaths.size>=MAX_OBJ_COMPANIONS){
-      addWarning(`Too many companion files (limit ${MAX_OBJ_COMPANIONS+1} including the OBJ); material library "${item.path}" was not loaded.`);
-      markIncomplete();
-      continue;
+   const scan=scanObjMaterialLibraries(objText);
+   for(const warning of scan.warnings)addWarning(warning);
+   if(scan.incomplete)markIncomplete();
+   if(!scan.hasMtllib){
+    noMtlDeclared=true;
+   }else{
+  
+     const candidateRefs:string[]=[];
+     for(const reference of scan.references){
+      const resolved=resolveReference(reference,modelBaseParts);
+      if('error' in resolved){addWarning(resolved.error);markIncomplete();continue;}
+      if(modelBaseParts.length>0){const prefix=modelBaseParts.join('/');if(resolved.relPath!==prefix&&!resolved.relPath.startsWith(prefix+'/')){addWarning('Reference escapes the model directory: '+reference);markIncomplete();continue;}}
+      if(resolved.relPath.length>MAX_PATH_CHARS){addWarning(`Reference exceeds ${MAX_PATH_CHARS} characters: ${reference}`);markIncomplete();continue;}
+      if(extensionOf(resolved.relPath)!=='mtl'){addWarning(`Unsupported material library (expected .mtl): ${reference}`);markIncomplete();continue;}
+      candidateRefs.push(reference);
      }
-     usedPaths.add(item.path);
-     let response:Response;
-     try{
-      response=await fetch(item.url,{signal,redirect:'error'});
-     }catch{
-      if(signal.aborted)throw new Error('Canceled.');
-      addWarning(`Material library "${item.path}" could not be fetched.`);
-      markIncomplete();
-      continue;
-     }
-     if(signal.aborted)throw new Error('Canceled.');
-     if(!response.ok){addWarning(`Material library "${item.path}" could not be loaded (HTTP ${response.status}).`);markIncomplete();continue;}
-     let mtlBytes:Uint8Array;
-     try{mtlBytes=new Uint8Array(await response.arrayBuffer());}catch{
-      if(signal.aborted)throw new Error('Canceled.');
-      addWarning(`Material library "${item.path}" could not be read.`);
-      markIncomplete();
-      continue;
-     }
-     if(signal.aborted)throw new Error('Canceled.');
-     if(mtlBytes.byteLength>MAX_MATERIAL_BYTES){addWarning(`Material library "${item.path}" exceeds 2 MiB.`);markIncomplete();continue;}
-     const decodedMtl=decodeMaterialLibrary(mtlBytes);
-     if(decodedMtl.problem){addWarning(`${decodedMtl.problem} (${item.path})`);markIncomplete();continue;}
-     const mtlBaseParts=item.path.split('/').slice(0,-1);
-     const parsed=parseMtl(decodedMtl.text??'',mtlBaseParts,(reference,baseParts)=>{
-      const resolved=resolveExactCompanion(reference,baseParts,byPath,modelBaseParts);
-      if(!resolved.item)return {error:resolved.error};
-      const textureExtension=extensionOf(resolved.item.path);
-      if(textureExtension!=='png'&&textureExtension!=='jpg'&&textureExtension!=='jpeg'&&textureExtension!=='tga'){
-       return {error:`Unsupported texture type for "${reference}": ${resolved.item.path}`};
+     if(candidateRefs.length>0){
+      let companions:CompanionItem[]=[];
+      try{
+       companions=await loadCompanionManifest(assetId,signal);
+      }catch(error){
+       if(signal.aborted)throw new Error('Canceled.',{cause:error});
+       addWarning('Companion manifest unavailable: '+companionsMessage(error));
+       markIncomplete();
       }
-      return {path:resolved.item.path};
-     });
-     for(const warning of parsed.warnings)addWarning(warning);
-     if(parsed.incomplete)markIncomplete();
-     for(const [name,definition] of parsed.materials)definitions.set(name,definition);
-    }
+      if(signal.aborted)throw new Error('Canceled.');
+      const map=buildCompanionPathMap(companions);
+      const mtlItems=new Map<string,CompanionItem>();
+      for(const reference of candidateRefs){
+       const resolved=resolveExactCompanion(reference,modelBaseParts,map,modelBaseParts);
+       if(!resolved.item){addWarning(resolved.error??`Material library is missing: ${reference}`);markIncomplete();continue;}
+       mtlItems.set(resolved.item.path,resolved.item);
+      }
+      for(const item of map.values())byPath.set(item.path,item);
+      for(const item of mtlItems.values()){
+       if(usedPaths.has(item.path))continue;
+       if(usedPaths.size>=MAX_OBJ_COMPANIONS){
+        addWarning(`Too many companion files (limit ${MAX_OBJ_COMPANIONS+1} including the OBJ); material library "${item.path}" was not loaded.`);
+        markIncomplete();
+        continue;
+       }
+       usedPaths.add(item.path);
+       let response:Response;
+       try{
+        response=await fetch(item.url,{signal,redirect:'error'});
+       }catch{
+        if(signal.aborted)throw new Error('Canceled.');
+        addWarning(`Material library "${item.path}" could not be fetched.`);
+        markIncomplete();
+        continue;
+       }
+       if(signal.aborted)throw new Error('Canceled.');
+       if(!response.ok){addWarning(`Material library "${item.path}" could not be loaded (HTTP ${response.status}).`);markIncomplete();continue;}
+       let mtlBytes:Uint8Array;
+       try{mtlBytes=new Uint8Array(await response.arrayBuffer());}catch{
+        if(signal.aborted)throw new Error('Canceled.');
+        addWarning(`Material library "${item.path}" could not be read.`);
+        markIncomplete();
+        continue;
+       }
+       if(signal.aborted)throw new Error('Canceled.');
+       if(mtlBytes.byteLength>MAX_MATERIAL_BYTES){addWarning(`Material library "${item.path}" exceeds 2 MiB.`);markIncomplete();continue;}
+       const decodedMtl=decodeMaterialLibrary(mtlBytes);
+       if(decodedMtl.problem){addWarning(`${decodedMtl.problem} (${item.path})`);markIncomplete();continue;}
+       const mtlBaseParts=item.path.split('/').slice(0,-1);
+       const parsed=parseMtl(decodedMtl.text??'',mtlBaseParts,(reference,baseParts)=>{
+        const resolved=resolveExactCompanion(reference,baseParts,byPath,modelBaseParts);
+        if(!resolved.item)return {error:resolved.error};
+        const textureExtension=extensionOf(resolved.item.path);
+        if(textureExtension!=='png'&&textureExtension!=='jpg'&&textureExtension!=='jpeg'&&textureExtension!=='tga'){
+         return {error:`Unsupported texture type for "${reference}": ${resolved.item.path}`};
+        }
+        return {path:resolved.item.path};
+       });
+       for(const warning of parsed.warnings)addWarning(warning);
+       if(parsed.incomplete)markIncomplete();
+       for(const [name,definition] of parsed.materials)definitions.set(name,definition);
+      }
+     }
    }
   }
 
@@ -478,9 +483,18 @@ async function loadObjAsset(bytes:Uint8Array,assetId:string,signal:AbortSignal,o
    }
    meshEntries.push({mesh:child,sources,vertexColors:child.geometry.getAttribute('color')!==undefined});
   });
+  const allFacesHaveVertexColors=!decoded.problem&&meshEntries.length>0&&meshEntries.every(entry=>{
+   const colors=entry.mesh.geometry.getAttribute('color');
+   const positions=entry.mesh.geometry.getAttribute('position');
+   return Boolean(colors&&positions&&colors.count>0&&colors.count===positions.count);
+  });
+  if(noMtlDeclared&&!allFacesHaveVertexColors){
+   addWarning('OBJ does not reference an MTL material library.');
+   markIncomplete();
+  }
   for(const name of unknownNames){
    addWarning(`Material "${name}" is not defined in the MTL; using neutral fallback.`);
-   markIncomplete();
+   if(!allFacesHaveVertexColors)markIncomplete();
   }
 
   const failedBitmaps=new Map<string,string>();
@@ -601,8 +615,16 @@ async function loadObjAsset(bytes:Uint8Array,assetId:string,signal:AbortSignal,o
    const mapKe=definition.mapKe?makeTexture(definition.mapKe,THREE.SRGBColorSpace):undefined;
    const kd=definition.kd;
    const zeroKd=kd&&kd[0]===0&&kd[1]===0&&kd[2]===0;
+   const mapKdNamed=Boolean(definition.mapKdNamed||definition.mapKd);
    // Common exporter trap: Kd 0 0 0 beside map_Kd would render black; use white so the map shows.
-   const color=mapKd&&zeroKd?new THREE.Color(1,1,1):kd?new THREE.Color().setRGB(kd[0],kd[1],kd[2],THREE.SRGBColorSpace):new THREE.Color(1,1,1);
+   // If the named map failed to load, use the neutral fallback rather than black.
+   const color=mapKd
+    ?(zeroKd?new THREE.Color(1,1,1):kd?new THREE.Color().setRGB(kd[0],kd[1],kd[2],THREE.SRGBColorSpace):new THREE.Color(1,1,1))
+    :zeroKd&&mapKdNamed
+     ?new THREE.Color(NEUTRAL_COLOR)
+     :kd
+      ?new THREE.Color().setRGB(kd[0],kd[1],kd[2],THREE.SRGBColorSpace)
+      :new THREE.Color(1,1,1);
    const opacity=definition.opacity??1;
    const material=new THREE.MeshStandardMaterial({
     color,
@@ -638,6 +660,7 @@ async function loadObjAsset(bytes:Uint8Array,assetId:string,signal:AbortSignal,o
   }
   for(const source of sourceMaterials)source.dispose();
   if(signal.aborted)throw new Error('Canceled.');
+  if(allFacesHaveVertexColors)incomplete=false;
   const normalized=normalizeModel(model);
   model=normalized;
   normalized.userData.warnings=incomplete?['materialsIncomplete']:[];

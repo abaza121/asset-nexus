@@ -4,6 +4,7 @@ import { parseTextureReference, resolveReference, textureReference, tokenize } f
 import {
   buildCompanionPathMap,
   decodeMaterialLibrary,
+  decodeObjForViewer,
   parseMtl,
   resolveExactCompanion,
   resolveObjMaterialLibraries,
@@ -216,6 +217,21 @@ describe('bounded MTL parser', () => {
     expect(result.incomplete).toBe(true);
   });
 
+  it('decodes OBJ bytes for display without splitting lines and reports strict reference problems', () => {
+    const valid = 'newmtl M\r\nKd 1 0 0\n';
+    expect(decodeObjForViewer(text(valid))).toEqual({ text: 'newmtl M\r\nKd 1 0 0\n' });
+    const invalid = decodeObjForViewer(new Uint8Array([0xff, 0xfe]));
+    expect(invalid.problem).toMatch(/not valid UTF-8/i);
+    expect(invalid.text).toContain('\uFFFD');
+    const exactly = decodeObjForViewer(text('a'.repeat(64 * 1024)));
+    expect(exactly.problem).toBeUndefined();
+    const overlong = decodeObjForViewer(text('a'.repeat(64 * 1024 + 1)));
+    expect(overlong.problem).toMatch(/exceeds 64 KiB/i);
+    expect(overlong.text).toHaveLength(64 * 1024 + 1);
+    const crlfExact = decodeObjForViewer(text('a'.repeat(64 * 1024) + '\r\n'));
+    expect(crlfExact.problem).toBeUndefined();
+  });
+
   it('enforces the 2 MiB material cap, 64 KiB line cap and UTF-8', () => {
     expect(decodeMaterialLibrary(new Uint8Array(2 * 1024 * 1024 + 1)).problem).toMatch(/2 MiB/);
     const longLine = text('newmtl M\n' + 'a'.repeat(64 * 1024 + 1));
@@ -230,7 +246,7 @@ describe('bounded MTL parser', () => {
 });
 
 interface MockAssetOptions {
-  obj: string;
+  obj: string | Uint8Array;
   manifest?: { items: { path: string; sizeBytes: number }[] };
   files?: Record<string, Uint8Array | string | number>;
   relativePath?: string;
@@ -242,7 +258,7 @@ function mockFiles(options: MockAssetOptions) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, init });
-    if (url === '/files/' + assetId + '.obj') return new Response(text(options.obj), { status: 200 });
+    if (url === '/files/' + assetId + '.obj') return new Response(typeof options.obj === 'string' ? text(options.obj) : options.obj.slice(), { status: 200 });
     if (url === '/files/' + assetId + '/companions') {
       return new Response(JSON.stringify({ items: (options.manifest?.items ?? []).map(item => ({ ...item, url: 'files/' + assetId + '/companions/' + item.path })) }), { status: 200 });
     }
@@ -395,8 +411,8 @@ describe('OBJ material loading', () => {
     const vertexObj = 'o V\nv 0 0 0 1 0 0\nv 1 0 0 0 1 0\nv 0 1 0 0 0 1\nf 1 2 3\n';
     mockFiles({ obj: vertexObj });
     const model = await loadAsset(assetId, 'obj', signal());
-    expect(model.userData.warnings).toEqual(['materialsIncomplete']);
-    expect(model.userData.materialWarnings.join(' ')).toMatch(/does not reference an MTL/i);
+    expect(model.userData.warnings).toEqual([]);
+    expect(model.userData.materialWarnings).toEqual([]);
     const material = oneMaterial(model);
     expect(material.vertexColors).toBe(true);
     expect(material.color.getHexString()).toBe('ffffff');
@@ -559,6 +575,66 @@ describe('OBJ material loading', () => {
     expect(materialCount).toBeGreaterThan(0);
     dispose(model);
     expect(textureCount).toBeGreaterThan(0);
+  });
+
+  it('ignores a Kd 0 0 0 map trap with the neutral colour when named map_Kd is missing or refused', async () => {
+    const mtl = 'newmtl Missing\nKd 0 0 0\nmap_Kd missing.png\nnewmtl Refused\nKd 0 0 0\nmap_Kd refused.png\n';
+    const obj = 'mtllib mat.mtl\no Two\nv -1 0 0\nv 0 0 0\nv 0 1 0\nv 1 0 0\nusemtl Missing\nf 1 2 3\nusemtl Refused\nf 2 4 3\n';
+    mockFiles({
+      obj,
+      manifest: { items: [{ path: 'mat.mtl', sizeBytes: 100 }, { path: 'refused.png', sizeBytes: 100 }] },
+      files: { 'mat.mtl': mtl, 'refused.png': 403 },
+    });
+    const model = await loadAsset(assetId, 'obj', signal());
+    expect(model.userData.warnings).toEqual(['materialsIncomplete']);
+    const warnings = model.userData.materialWarnings.join(' ');
+    expect(warnings).toMatch(/missing\.png/);
+    expect(warnings).toMatch(/refused\.png.*HTTP 403/);
+    const materials = materialsOf(model);
+    expect(materials).toHaveLength(2);
+    expect(materials.every(material => material.color.getHexString() === '999080')).toBe(true);
+    expect(materials.every(material => material.map === null)).toBe(true);
+    dispose(model);
+  });
+
+  it('shows geometry with neutral materials for non-UTF-8 or overlong OBJ files instead of failing', async () => {
+    const validObj = 'o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n';
+    const nonUtf8 = new Uint8Array([...text('# comment '), 0xff, 0xfe, ...text('\n' + validObj)]);
+    const first = mockFiles({ obj: nonUtf8 });
+    const model = await loadAsset(assetId, 'obj', signal());
+    expect(model.userData.warnings).toEqual(['materialsIncomplete']);
+    expect(model.userData.materialWarnings.join(' ')).toMatch(/not valid UTF-8/i);
+    expect(oneMaterial(model).color.getHexString()).toBe('999080');
+    expect(first.calls.map(call => call.url)).toEqual(['/files/' + assetId + '.obj']);
+    dispose(model);
+    vi.unstubAllGlobals();
+
+    const longLine = text('# ' + 'x'.repeat(64 * 1024) + '\n' + validObj);
+    const second = mockFiles({ obj: longLine });
+    const overlong = await loadAsset(assetId, 'obj', signal());
+    expect(overlong.userData.warnings).toEqual(['materialsIncomplete']);
+    expect(overlong.userData.materialWarnings.join(' ')).toMatch(/exceeds 64 KiB/i);
+    expect(oneMaterial(overlong).color.getHexString()).toBe('999080');
+    expect(second.calls.map(call => call.url)).toEqual(['/files/' + assetId + '.obj']);
+    dispose(overlong);
+    vi.unstubAllGlobals();
+
+    // The strict reference scan does not run after an overlong line: no manifest or companions fetch.
+    const withMtl = '# ' + 'y'.repeat(64 * 1024) + '\nmtllib mat.mtl\n' + validObj.replace('o Tri\n', 'o Tri\n');
+    const third = mockFiles({ obj: withMtl, manifest: { items: [{ path: 'mat.mtl', sizeBytes: 100 }] }, files: { 'mat.mtl': 'newmtl M\nKd 1 0 0\n' } });
+    const neutral = await loadAsset(assetId, 'obj', signal());
+    expect(neutral.userData.warnings).toEqual(['materialsIncomplete']);
+    expect(oneMaterial(neutral).color.getHexString()).toBe('999080');
+    expect(third.calls.map(call => call.url)).toEqual(['/files/' + assetId + '.obj']);
+    dispose(neutral);
+  });
+
+  it('does not mark materials incomplete when every face has vertex colours', async () => {
+    const partial = 'o MixedColors\nv 0 0 0 1 0 0\nv 1 0 0 0 1 0\nv 0 1 0 0 0 1\nv 1 1 0\nf 1 2 3\nf 2 4 3\n';
+    mockFiles({ obj: partial });
+    const model = await loadAsset(assetId, 'obj', signal());
+    expect(model.userData.warnings).toEqual(['materialsIncomplete']);
+    dispose(model);
   });
 
   it('loads scanned OBJ companions from root-relative manifest paths and rejects missing manifests gracefully', async () => {

@@ -266,6 +266,96 @@ test('OBJ without MTL renders neutral beige, warns, and fetches no companion man
   expect(filesRequests).toEqual(['/files/' + asset.id + '.obj']);
 });
 
+function quadrantPng() {
+  const image = new PNG({ width: 64, height: 64 });
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const i = (y * 64 + x) * 4;
+      const color = y < 32 ? (x < 32 ? [255, 0, 0] : [0, 255, 0]) : (x < 32 ? [0, 0, 255] : [255, 255, 0]);
+      image.data[i] = color[0];
+      image.data[i + 1] = color[1];
+      image.data[i + 2] = color[2];
+      image.data[i + 3] = 255;
+    }
+  }
+  return PNG.sync.write(image);
+}
+
+function classifyQuarter([r, g, b]: [number, number, number]) {
+  if (r > 120 && r > g * 1.6 && r > b * 1.6) return 'red';
+  if (g > 120 && g > r * 1.6 && g > b * 1.6) return 'green';
+  if (b > 120 && b > r * 1.6 && b > g * 1.6) return 'blue';
+  if (r > 120 && g > 120 && b < 100 && Math.abs(r - g) < 60) return 'yellow';
+  return 'other';
+}
+
+function sampleAt(png: PNG, fraction: number, fractionY: number): [number, number, number] {
+  const x = Math.floor(png.width * fraction);
+  const y = Math.floor(png.height * fractionY);
+  const i = (y * png.width + x) * 4;
+  return [png.data[i], png.data[i + 1], png.data[i + 2]];
+}
+
+function colorCentroid(png: PNG, target: string) {
+  let count = 0, sx = 0, sy = 0;
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      const i = (y * png.width + x) * 4;
+      if (classifyQuarter([png.data[i], png.data[i + 1], png.data[i + 2]]) !== target) continue;
+      count++;
+      sx += x;
+      sy += y;
+    }
+  }
+  return count > 0 ? { count, x: sx / count, y: sy / count } : { count: 0, x: 0, y: 0 };
+}
+
+test('texture orientation matches image corners for OBJ (plain, -s, -o) and FBX', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  const texture = quadrantPng();
+  const obj = 'mtllib color.mtl\no Plane\nv -0.5 -0.5 0\nv 0.5 -0.5 0\nv 0.5 0.5 0\nv -0.5 0.5 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl Mat\nf 1/1 2/2 3/3 4/4\n';
+  async function probePlane(name: string, option: string) {
+    const mtl = 'newmtl Mat\nKd 1 1 1\nmap_Kd ' + (option ? option + ' ' : '') + 'quad.png\n';
+    const asset = await upload(name, Buffer.from(obj), [
+      { path: 'color.mtl', bytes: Buffer.from(mtl) },
+      { path: 'quad.png', bytes: texture, mimeType: 'image/png' },
+    ]);
+    const viewer = await openViewer(page, asset.id);
+    await page.getByRole('button', { name: 'Front', exact: true }).click();
+    await expect(viewer).toHaveAttribute('data-state', 'ready');
+    const png = PNG.sync.read(await viewer.screenshot());
+    return {
+      topLeft: classifyQuarter(sampleAt(png, 0.3, 0.3)),
+      topRight: classifyQuarter(sampleAt(png, 0.7, 0.3)),
+      bottomLeft: classifyQuarter(sampleAt(png, 0.3, 0.7)),
+      bottomRight: classifyQuarter(sampleAt(png, 0.7, 0.7)),
+    };
+  }
+  expect(await probePlane('orientation-plain.obj', '')).toEqual({ topLeft: 'red', topRight: 'green', bottomLeft: 'blue', bottomRight: 'yellow' });
+  expect(await probePlane('orientation-scale.obj', '-s 2 2')).toEqual({ topLeft: 'red', topRight: 'green', bottomLeft: 'blue', bottomRight: 'yellow' });
+  expect(await probePlane('orientation-offset.obj', '-o 0.5 0.5')).toEqual({ topLeft: 'yellow', topRight: 'blue', bottomLeft: 'green', bottomRight: 'red' });
+
+  const fbx = await readFile(resolve('../Package/Tests/Editor/Fixtures/basic-textured.fbx'));
+  const fbxAsset = await upload('orientation.fbx', fbx, [{ path: 'diffuse.png', bytes: texture, mimeType: 'image/png' }]);
+  const fbxViewer = await openViewer(page, fbxAsset.id);
+  const fbxPng = PNG.sync.read(await fbxViewer.screenshot());
+  const red = colorCentroid(fbxPng, 'red');
+  const blue = colorCentroid(fbxPng, 'blue');
+  const yellow = colorCentroid(fbxPng, 'yellow');
+  const green = colorCentroid(fbxPng, 'green');
+  expect(red.count).toBeGreaterThan(500);
+  expect(blue.count).toBeGreaterThan(500);
+  expect(yellow.count).toBeGreaterThan(500);
+  expect(green.count).toBe(0);
+  // Same picture and orientation as OBJ: UV (0,0) bottom-left blue, (0,1) top-left red,
+  // (1,0) bottom-right yellow; the top-right green quarter lies outside this triangle's UVs.
+  expect(red.x).toBeGreaterThan(blue.x);
+  expect(red.y).toBeLessThan(blue.y);
+  expect(yellow.x).toBeGreaterThan(blue.x);
+  expect(yellow.y).toBeGreaterThan(blue.y);
+  expect(red.y).toBeLessThan(yellow.y);
+});
+
 test('red, green, blue, orange and white keep their hue on OBJ and FBX captures', async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 1200 });
   const targets: { name: string; rgb: [number, number, number]; hue: number }[] = [

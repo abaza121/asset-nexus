@@ -366,7 +366,7 @@ export function LibraryPage({
                         aria-pressed={selected === asset.id}
                         onClick={() => select(asset.id)}
                       >
-                        <AssetThumbnail asset={asset} version={library.dataUpdatedAt} />
+                        <AssetThumbnail asset={asset} />
                         <span className="asset-card-body">
                           <strong>{asset.name}</strong>
                           <small>

@@ -109,26 +109,31 @@ pub(crate) fn preview_candidate(
     Ok(Some(PreviewCandidate { capture_id, size }))
 }
 
-/// Whether the preview route has a capture to serve. Only metadata is read here; the route
-/// verifies the evidence and the source hashes when the image is requested.
-fn preview_exists(app: &App, db: &Connection, asset: &library::Asset) -> ApiResult<bool> {
+/// Returns the capture identity when the preview route has a capture to serve. Only metadata
+/// is read here; the route verifies the evidence and the source hashes when requested.
+fn preview_exists(app: &App, db: &Connection, asset: &library::Asset) -> ApiResult<Option<String>> {
     let Some(candidate) = preview_candidate(db, &asset.id, &asset.revision)? else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(
-        capture::artifact_path(app, &candidate.capture_id, "isometric")
-            .is_ok_and(|path| file_has_size(&path, candidate.size))
-            && file_has_size(&app.root.join(&asset.relative_path), asset.size_bytes),
-    )
+    let exists = capture::artifact_path(app, &candidate.capture_id, "isometric")
+        .is_ok_and(|path| file_has_size(&path, candidate.size))
+        && file_has_size(&app.root.join(&asset.relative_path), asset.size_bytes);
+    Ok(exists.then_some(candidate.capture_id))
 }
 
-/// Sets `thumbnail_url` to an existing public route, or leaves it empty.
+/// Sets `thumbnail_url` to an existing public route, or leaves it empty. The authenticated asset
+/// API carries the preview capture identity in a query value so clients reload only on change;
+/// the public catalog projection keeps its capture-free URL.
 pub fn attach(app: &App, db: &Connection, asset: &mut library::Asset) -> ApiResult<()> {
     asset.thumbnail_url = if !asset.available {
         None
     } else if asset.asset_type == "model" {
-        preview_exists(app, db, asset)?
-            .then(|| format!("/previews/{}/{}.png", asset.id, asset.revision))
+        preview_exists(app, db, asset)?.map(|capture| {
+            format!(
+                "/previews/{}/{}.png?capture={}",
+                asset.id, asset.revision, capture
+            )
+        })
     } else {
         source_allowed(
             &app.root.join(&asset.relative_path),
