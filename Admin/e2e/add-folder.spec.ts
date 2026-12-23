@@ -2,6 +2,22 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { startService, type Service } from './fixture';
+import { startWorker } from './agent-fixture';
+import {
+  annotateFillerAssets,
+  ARCHIVED_ASSET_NAME,
+  CATALOG_PAGE_CAP,
+  CATALOG_PAGE_TARGET,
+  collectSpreadFillerSample,
+  expectedCatalogDigests,
+  FILLER_COUNT,
+  JOURNEY_TAGS,
+  journeyFolderFiles,
+  verifyCatalogDownloads,
+  walkCatalog,
+  writeFillerFiles,
+  writeJourneyFolder,
+} from '../scripts/library-fixture';
 
 let service: Service;
 test.beforeEach(async () => { service = await startService(); });
@@ -475,4 +491,198 @@ test('warns before closing while uploads are running and supports the keyboard',
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Add folder', exact: true })).toBeFocused();
   release();
+});
+
+test('F1 journey: bulk adds a nested folder, tags, captures and archives, then verifies the paged catalog across restart', async ({ page, request }, info) => {
+  const testStartedAt = Date.now();
+  const timings: Record<string, number> = {};
+  let phaseStarted = Date.now();
+  const mark = (name: string) => {
+    const now = Date.now();
+    timings[name] = now - phaseStarted;
+    phaseStarted = now;
+  };
+  // Start a fresh disposable service whose startup scan already contains the generated filler files;
+  // this avoids an extra dashboard rescan poll. The filler annotations are added through the API below.
+  await service.stop();
+  let filler: Awaited<ReturnType<typeof writeFillerFiles>> | undefined;
+  service = await startService({
+    beforeStart: async (_directory, root) => {
+      filler = await writeFillerFiles(root);
+    },
+  });
+  const generatedFiller = filler!;
+  const worker = await startWorker(service);
+  mark('startWorker');
+  const duplicateBytes = await readFile(join(service.root, 'picture.png'));
+  const fixture = await journeyFolderFiles(duplicateBytes);
+  const folderDirectory = await writeJourneyFolder(join(service.directory, 'folders'), fixture);
+  mark('prepareFolder');
+  let workerStopped = false;
+  async function stopWorker() {
+    if (workerStopped) return;
+    workerStopped = true;
+    if (!worker || worker.exitCode !== null || worker.signalCode !== null) return;
+    await new Promise<void>(resolveExit => {
+      worker.once('exit', () => resolveExit());
+      worker.kill();
+    });
+  }
+  try {
+    await connect(page);
+    await expect(page.getByText((3 + FILLER_COUNT) + ' assets', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folderDirectory);
+    await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(dialog.getByRole('row').filter({ hasText: 'models/crate/supply_crate.obj' })).toContainText('3 files');
+    await expect(dialog.getByRole('row').filter({ hasText: 'models/rail/rail_crate.fbx' })).toContainText('3 files');
+    const duplicateRow = dialog.getByRole('row', { name: /^Include images\/picture-copy\.png\b/ });
+    await expect(duplicateRow).toContainText('In library: picture.png');
+    await expect(dialog.getByLabel('Include images/picture-copy.png', { exact: true })).not.toBeChecked();
+    await expect(dialog.getByRole('region', { name: 'Skipped files' })).toContainText('notes/readme.txt');
+    await dialog.getByRole('button', { name: 'Confirm all suggested textures', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Upload 4 groups', exact: true }).click();
+    await expect(dialog.getByRole('status').filter({ hasText: /Added 4 · Failed 0/ })).toBeVisible({ timeout: 30000 });
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText((7 + FILLER_COUNT) + ' assets', { exact: true })).toBeVisible();
+    mark('bulkAdd');
+    await annotateFillerAssets(service.origin, service.tokens.admin, generatedFiller.names);
+    mark('annotateFillers');
+    const expectedActiveCount = 3 + 4 + FILLER_COUNT - 1;
+    expect(expectedActiveCount).toBe(206);
+    const expected = await expectedCatalogDigests(service.root, fixture, generatedFiller);
+
+    const results = page.getByRole('region', { name: 'Library results' });
+    const search = page.getByLabel('Search assets', { exact: true });
+    const selectionCount = page.getByTestId('bulk-selection-count');
+    async function selectByName(name: string) {
+      await search.fill(name);
+      const checkbox = results.getByLabel('Select ' + name, { exact: true });
+      await expect(checkbox).toBeVisible();
+      await checkbox.check();
+    }
+    for (const name of ['supply_crate.obj', 'rail_crate.fbx', 'swatch.png', 'icon.png']) await selectByName(name);
+    await expect(selectionCount).toContainText('4 selected');
+    await search.fill('');
+    await page.getByRole('button', { name: 'Add tags', exact: true }).click();
+    const tagPanel = page.getByRole('region', { name: 'Bulk action panel' });
+    await expect(tagPanel.getByRole('heading', { name: 'Bulk add tags', exact: true })).toBeVisible();
+    await tagPanel.getByLabel('Tags to add', { exact: true }).fill(JOURNEY_TAGS.join(', '));
+    await expect(tagPanel.getByTestId('bulk-preview')).toContainText('Add tags: journey, handover to 4 assets.');
+    await tagPanel.getByRole('button', { name: 'Add tags to 4 assets', exact: true }).click();
+    await expect(tagPanel.getByTestId('bulk-results-summary')).toContainText('Succeeded 4 · Skipped 0 · Failed 0 · Cancelled 0', { timeout: 20000 });
+    await tagPanel.getByRole('button', { name: 'Dismiss results', exact: true }).click();
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(selectionCount).toContainText('0 selected');
+    mark('tagAssets');
+
+    for (const name of ['supply_crate.obj', 'swatch.png', 'icon.png']) await selectByName(name);
+    await expect(selectionCount).toContainText('3 selected');
+    await search.fill('');
+    await page.getByRole('button', { name: 'Capture assets', exact: true }).click();
+    const capturePanel = page.getByRole('region', { name: 'Bulk action panel' });
+    await expect(capturePanel.getByRole('heading', { name: 'Bulk capture', exact: true })).toBeVisible();
+    await capturePanel.getByRole('button', { name: 'Capture 3 assets', exact: true }).click();
+    await expect(capturePanel.getByTestId('bulk-results-summary')).toContainText('Succeeded 3 · Skipped 0 · Failed 0 · Cancelled 0', { timeout: 60000 });
+    await capturePanel.getByRole('button', { name: 'Dismiss results', exact: true }).click();
+    await page.getByRole('button', { name: 'Clear', exact: true }).click();
+    await expect(selectionCount).toContainText('0 selected');
+    await stopWorker();
+    mark('captureAssets');
+
+    await search.fill('swatch.png');
+    await results.getByRole('button', { name: 'swatch.png', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'swatch.png', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Archive asset', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: /swatch\.png archived\./ })).toBeVisible();
+    await search.fill('');
+    await expect(page.getByText(expectedActiveCount + ' assets', { exact: true })).toBeVisible({ timeout: 20000 });
+    mark('archiveAsset');
+
+    const fillerNames = new Set(generatedFiller.names);
+    async function catalogState(includeFillerSample: boolean) {
+      const archivedResponse = await request.get(service.origin + '/api/v1/assets?pageSize=100&archived=only', {
+        headers: { Authorization: 'Bearer ' + service.tokens.admin },
+      });
+      expect(archivedResponse.status()).toBe(200);
+      const archived = await archivedResponse.json() as { items: Array<{ id: string; name: string }>; totalItems: number };
+      expect(archived.totalItems).toBe(1);
+      expect(archived.items.map(item => item.name)).toEqual([ARCHIVED_ASSET_NAME]);
+      const activeResponse = await request.get(service.origin + '/api/v1/assets?pageSize=100&archived=exclude', {
+        headers: { Authorization: 'Bearer ' + service.tokens.admin },
+      });
+      expect(activeResponse.status()).toBe(200);
+      const active = await activeResponse.json() as { totalItems: number };
+      expect(active.totalItems).toBe(expectedActiveCount);
+
+      const catalog = await walkCatalog(service.origin);
+      expect(catalog.pages.length).toBeGreaterThan(1);
+      expect(catalog.pages[0].bytes).toBeGreaterThan(CATALOG_PAGE_TARGET - 30000);
+      expect(catalog.pages[0].bytes).toBeLessThanOrEqual(CATALOG_PAGE_CAP);
+      for (const catalogPage of catalog.pages) {
+        expect(catalogPage.bytes).toBeLessThanOrEqual(CATALOG_PAGE_CAP);
+      }
+      const ids = catalog.assets.map(asset => asset.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.length).toBe(expectedActiveCount);
+      expect(ids).toEqual([...ids].sort());
+      expect(ids).not.toContain(archived.items[0].id);
+      expect(catalog.assets.some(asset => asset.name === ARCHIVED_ASSET_NAME)).toBe(false);
+      expect(catalog.assets.filter(asset => !expected.originals.has(asset.name))).toEqual([]);
+      for (const name of ['supply_crate.obj', 'rail_crate.fbx', 'icon.png']) {
+        const tagged = catalog.assets.find(asset => asset.name === name);
+        expect(tagged, name).toBeDefined();
+        expect(tagged!.tags).toEqual([...JOURNEY_TAGS]);
+      }
+      const realAssets = catalog.assets.filter(asset => !fillerNames.has(asset.name));
+      expect(realAssets.length).toBe(6);
+      const sample = includeFillerSample ? collectSpreadFillerSample(catalog, fillerNames, 100) : { assets: [], perPage: catalog.pages.map(() => 0) };
+      if (includeFillerSample) {
+        expect(sample.assets.length).toBe(100);
+        expect(new Set(sample.assets.map(asset => asset.id)).size).toBe(sample.assets.length);
+        expect(sample.perPage.reduce((sum, count) => sum + count, 0)).toBe(100);
+        for (const count of sample.perPage) expect(count).toBeGreaterThan(0);
+        for (let pageIndex = 0; pageIndex < catalog.pages.length; pageIndex++) {
+          const pageFillers = catalog.pages[pageIndex].assets.filter(asset => fillerNames.has(asset.name));
+          const sampledIds = new Set(sample.assets.map(asset => asset.id));
+          expect(sampledIds.has(pageFillers[0].id)).toBe(true);
+          expect(sampledIds.has(pageFillers[pageFillers.length - 1].id)).toBe(true);
+        }
+      }
+      const downloads = await verifyCatalogDownloads(service.origin, [...realAssets, ...sample.assets], expected);
+      const expectedOriginalCount = realAssets.length + sample.assets.length;
+      expect(downloads).toMatchObject({ assetCount: expectedOriginalCount, originalCount: expectedOriginalCount, companionCount: 4 });
+      return {
+        pages: catalog.pages.map(catalogPage => ({ bytes: catalogPage.bytes, assetCount: catalogPage.assetCount })),
+        assets: catalog.assets.length,
+        realAssets: realAssets.length,
+        fillerSample: sample.assets.length,
+        samplePerPage: sample.perPage,
+        downloads,
+      };
+    }
+
+    const first = await catalogState(true);
+    mark('catalogBefore');
+    await service.restart();
+    mark('restart');
+    const second = await catalogState(false);
+    mark('catalogAfter');
+    expect(second.pages).toEqual(first.pages);
+    expect(second.assets).toBe(first.assets);
+    expect(second.realAssets).toBe(first.realAssets);
+    expect(second.fillerSample).toBe(0);
+    expect(second.downloads).toMatchObject({ assetCount: 6, originalCount: 6, companionCount: 4 });
+    timings.total = Date.now() - testStartedAt;
+    const summary = { expectedActiveCount, archived: ARCHIVED_ASSET_NAME, timings, first, second };
+    const summaryPath = resolve('../TestResults/bulk-release/f1a');
+    await mkdir(summaryPath, { recursive: true });
+    await writeFile(join(summaryPath, 'journey-summary.json'), JSON.stringify(summary, null, 2) + '\n');
+    await info.attach('f1-journey-summary', { body: JSON.stringify(summary, null, 2), contentType: 'application/json' });
+    console.log('F1 journey timings ms:', JSON.stringify(timings));
+  } finally {
+    await stopWorker();
+  }
 });

@@ -172,3 +172,181 @@ test('unsaved review edits prompt before switching suggestions or leaving',async
  await page.getByRole('button',{name:'Library',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Asset library',exact:true})).toBeVisible();
 });
+
+async function holdNextAnnotationRefetch(page:Page){
+ let reached!:()=>void;const started=new Promise<void>(resolve=>{reached=resolve});
+ let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve});
+ let hit=false;
+ await page.route('**/api/v1/assets/*/annotations',async route=>{
+  if(route.request().method()!=='GET'||hit)return route.continue();
+  hit=true;reached();await gate;return route.continue();
+ });
+ return {started,release};
+}
+async function reconnect(page:Page){
+ await page.evaluate(()=>{window.dispatchEvent(new Event('offline'));window.dispatchEvent(new Event('online'));});
+}
+
+test('unsaved review edits survive a background refetch with the same data',async({page})=>{
+ await draft(service,['refetch-same']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ const tags=page.getByLabel('Final reviewed tags');
+ const description=page.getByLabel('Final reviewed description');
+ await expect(tags).toBeVisible();
+ await tags.fill('unsaved-tag-keep');
+ await description.fill('Unsaved description keep');
+ const refetch=await holdNextAnnotationRefetch(page);
+ await reconnect(page);
+ await refetch.started;
+ await expect(tags).toHaveValue('unsaved-tag-keep');
+ await expect(description).toHaveValue('Unsaved description keep');
+ await expect(tags).toBeEnabled();
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toBeDisabled();
+ refetch.release();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toBeEnabled();
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeEnabled();
+ await expect(tags).toHaveValue('unsaved-tag-keep');
+ await expect(description).toHaveValue('Unsaved description keep');
+});
+
+test('unsaved review edits survive a refetch with a newer annotation version and Accept stays blocked with a reason',async({page,request})=>{
+ await draft(service,['refetch-newer']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ const tags=page.getByLabel('Final reviewed tags');
+ const description=page.getByLabel('Final reviewed description');
+ await expect(tags).toBeVisible();
+ await tags.fill('unsaved-edit-before-refetch');
+ await description.fill('Unsaved description before newer version');
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const crate=assets.items.find(item=>item.name==='crate.obj')!;
+ const current=await annotation(request,'crate.obj');
+ const edited=await request.patch(service.origin+'/api/v1/assets/'+crate.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin,'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},data:{assetRevision:current.assetRevision,expectedVersion:current.version,tags:['newer-human-tag'],description:'Newer human description'}});
+ expect(edited.status()).toBe(200);
+ const refetch=await holdNextAnnotationRefetch(page);
+ await reconnect(page);
+ await refetch.started;
+ await expect(tags).toHaveValue('unsaved-edit-before-refetch');
+ await expect(description).toHaveValue('Unsaved description before newer version');
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toBeDisabled();
+ refetch.release();
+ await expect(page.getByText('newer-human-tag',{exact:true})).toBeVisible();
+ await expect(page.getByText('Newer human description',{exact:true})).toBeVisible();
+ await expect(tags).toHaveValue('unsaved-edit-before-refetch');
+ await expect(description).toHaveValue('Unsaved description before newer version');
+ await expect(page.getByText('Current content or human annotations changed. Acceptance is blocked; refresh and request a new current draft.',{exact:true})).toBeVisible();
+ await expect(page.getByText(/A newer annotation version is current; your edits are kept/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toBeEnabled();
+});
+
+test('fast Reject after another review waits for fresh annotation data and never sends an old version',async({page,request})=>{
+ await draft(service,['first-review']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const crate=assets.items.find(item=>item.name==='crate.obj')!;
+ const staleSnapshot=await (await request.get(service.origin+'/api/v1/assets/'+crate.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json();
+ let mode:'stale'|'delay'='stale';
+ let delayStarted!:()=>void;const delayReached=new Promise<void>(resolve=>{delayStarted=resolve});
+ let releaseDelay!:()=>void;const delayGate=new Promise<void>(resolve=>{releaseDelay=resolve});
+ await page.route('**/api/v1/assets/*/annotations',async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  if(mode==='stale')return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(staleSnapshot)});
+  delayStarted();await delayGate;return route.continue();
+ });
+ await page.getByRole('button',{name:'Accept suggestion',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Suggestion accepted');
+ await draft(service,['second-review']);
+ mode='delay';
+ await page.getByRole('button',{name:'Library',exact:true}).click();
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ await delayReached;
+ await expect(page.getByText('Loading current catalog annotation…',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toHaveCount(0);
+ const bodies=reviewBodies(page);
+ releaseDelay();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toBeEnabled();
+ await page.getByRole('button',{name:'Reject suggestion',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Suggestion rejected');
+ expect(bodies).toHaveLength(1);
+ expect(bodies[0].decision).toBe('reject');
+ expect(bodies[0].expectedAnnotationVersion).toBe(1);
+});
+
+test('Refresh review asks only for unsaved edits and rebuilds the form from fresh suggestion, asset and annotation data',async({page,request})=>{
+ await draft(service,['refresh-target']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ const tags=page.getByLabel('Final reviewed tags');
+ const description=page.getByLabel('Final reviewed description');
+ await expect(tags).toBeVisible();
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const crate=assets.items.find(item=>item.name==='crate.obj')!;
+ const dialogs:string[]=[];
+ let acceptDialog=false;
+ page.on('dialog',async dialog=>{dialogs.push(dialog.message());if(acceptDialog)await dialog.accept();else await dialog.dismiss();});
+ await tags.fill('discard-me');
+ await description.fill('Discard this description');
+ await page.getByRole('button',{name:'Refresh review',exact:true}).click();
+ await expect.poll(()=>dialogs.length).toBe(1);
+ expect(dialogs[0]).toContain('Unsaved final edits will be discarded');
+ await expect(tags).toHaveValue('discard-me');
+ await expect(description).toHaveValue('Discard this description');
+ const current=await annotation(request,'crate.obj');
+ const patched=await request.patch(service.origin+'/api/v1/assets/'+crate.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin,'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},data:{assetRevision:current.assetRevision,expectedVersion:current.version,tags:['fresh-human'],description:'Fresh human description'}});
+ expect(patched.status()).toBe(200);
+ const requests:string[]=[];
+ page.on('request',request=>{
+  if(request.method()!=='GET')return;
+  const path=new URL(request.url()).pathname;
+  if(path.startsWith('/api/v1/suggestions')||path==='/api/v1/assets/'+crate.id||path==='/api/v1/assets/'+crate.id+'/annotations')requests.push(path);
+ });
+ acceptDialog=true;
+ await page.getByRole('button',{name:'Refresh review',exact:true}).click();
+ await expect.poll(()=>dialogs.length).toBe(2);
+ await expect(tags).toHaveValue('fresh-human, refresh-target');
+ await expect(description).toHaveValue('Fresh human description\n\nSupplied fixture description; not visual inference.');
+ expect(requests.some(path=>path.startsWith('/api/v1/suggestions'))).toBe(true);
+ expect(requests.some(path=>path==='/api/v1/assets/'+crate.id)).toBe(true);
+ expect(requests.some(path=>path==='/api/v1/assets/'+crate.id+'/annotations')).toBe(true);
+ await expect(page.getByText(/A newer annotation version is current/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeDisabled();
+ const dialogsBefore=dialogs.length;
+ const requestCount=requests.length;
+ await page.getByRole('button',{name:'Refresh review',exact:true}).click();
+ await expect.poll(()=>requests.length).toBeGreaterThan(requestCount);
+ expect(dialogs.length).toBe(dialogsBefore);
+ await expect(tags).toHaveValue('fresh-human, refresh-target');
+});
+
+test('untouched review form follows a newer annotation version without becoming dirty or prompting when leaving',async({page,request})=>{
+ await draft(service,['untouched-fresh']);
+ await connect(page);
+ let dialogs=0;
+ page.on('dialog',async dialog=>{dialogs++;await dialog.dismiss();});
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ const tags=page.getByLabel('Final reviewed tags');
+ const description=page.getByLabel('Final reviewed description');
+ await expect(tags).toHaveValue('untouched-fresh');
+ await expect(description).toHaveValue('Supplied fixture description; not visual inference.');
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const crate=assets.items.find(item=>item.name==='crate.obj')!;
+ const current=await annotation(request,'crate.obj');
+ const patched=await request.patch(service.origin+'/api/v1/assets/'+crate.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin,'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},data:{assetRevision:current.assetRevision,expectedVersion:current.version,tags:['newer-untouched-tag'],description:'Newer untouched description'}});
+ expect(patched.status()).toBe(200);
+ const refetch=await holdNextAnnotationRefetch(page);
+ await reconnect(page);
+ await refetch.started;
+ refetch.release();
+ await expect(page.getByText('newer-untouched-tag',{exact:true})).toBeVisible();
+ await expect(tags).toHaveValue('newer-untouched-tag, untouched-fresh');
+ await expect(description).toHaveValue('Newer untouched description\n\nSupplied fixture description; not visual inference.');
+ await expect(page.getByText(/A newer annotation version is current/)).toBeVisible();
+ await page.getByRole('button',{name:'Library',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Asset library',exact:true})).toBeVisible();
+ expect(dialogs).toBe(0);
+});
