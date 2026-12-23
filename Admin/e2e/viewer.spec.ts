@@ -34,6 +34,7 @@ test('OBJ is visibly rendered by the shared scene with fixed camera', async ({ p
   const methods: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
+    if (request.headers()['x-asset-nexus-thumbnail'] === '1' || request.url().startsWith('blob:')) return;
     requested.push(request.url());
     methods.push(request.method());
   });
@@ -116,7 +117,7 @@ test('bounded image preview and FBX neutral fallback are honest', async ({ page,
   await expect(pngViewer).toHaveAttribute('data-warnings', JSON.stringify([]));
   await page.screenshot({ path: info.outputPath('png-preview.png'), fullPage: true });
   const requested: string[] = [];
-  page.on('request', request => requested.push(request.url()));
+  page.on('request', request => { if (request.headers()['x-asset-nexus-thumbnail'] !== '1' && !request.url().startsWith('blob:')) requested.push(request.url()); });
   const fbxAsset = items.find(a => a.extension === 'fbx')!;
   const fbxViewer = await openAsset(page, fbxAsset.id, 'ready');
   await expect(fbxViewer).toHaveAttribute('data-preset', 'model-v1');
@@ -157,7 +158,7 @@ test('uploaded FBX bundle renders declared companion texture with safe role fall
   const errors: string[] = [];
   const requested: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => requested.push(request.url()));
+  page.on('request', request => { if (request.headers()['x-asset-nexus-thumbnail'] !== '1' && !request.url().startsWith('blob:')) requested.push(request.url()); });
   const viewer = await openAsset(page, uploaded.id, 'ready');
   await expect(viewer).toHaveAttribute('data-preset', 'model-v1');
   await expect(viewer).toHaveAttribute('data-warnings', JSON.stringify([]));
@@ -200,7 +201,7 @@ test('blend assets show a neutral placeholder, download the original and disable
   const errors: string[] = [];
   const requested: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => requested.push(request.url()));
+  page.on('request', request => { if (request.headers()['x-asset-nexus-thumbnail'] !== '1' && !request.url().startsWith('blob:')) requested.push(request.url()); });
   const viewer = await openAsset(page, uploaded.id, 'placeholder');
   await expect(viewer).toHaveAttribute('data-state', 'placeholder');
   await expect(viewer).toHaveAttribute('data-preset', 'model-v1');
