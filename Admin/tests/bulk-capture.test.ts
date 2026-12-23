@@ -35,6 +35,7 @@ function job(id: string, assetId: string, status: Capture['status'], errorCode: 
   };
 }
 const noSleep = async () => {};
+const HINT = /capture worker may not be running/i;
 
 describe('createCaptureTask', () => {
   it('skips missing, archived, unavailable, unsupported and already-running captures with reasons', async () => {
@@ -111,7 +112,7 @@ describe('createCaptureTask', () => {
       onJobSettled: jobId => settled.push(jobId),
       pollDelayMs: 20,
       queueDelayMs: 10,
-      stallMs: 1000,
+      hintAfterMs: 1000,
     });
     let next = 0;
     const state = await runBulkTasks({
@@ -130,11 +131,146 @@ describe('createCaptureTask', () => {
     expect(settled).toEqual(['job-1']);
   });
 
-  it('reports failed jobs with their code and suggests the worker may not be running when stuck', async () => {
+  it('keeps waiting after the hint delay, shows a worker hint, clears it when the job moves and succeeds', async () => {
+    let time = 0;
+    const notes: (string | undefined)[] = [];
+    let polls = 0;
+    const api: CaptureApi = {
+      asset: async id => asset(id),
+      requestCapture: async current => job('job-long', current.id, 'queued'),
+      capture: async id => {
+        polls++;
+        return job(id, 'a', polls < 7 ? 'queued' : polls === 7 ? 'running' : 'succeeded');
+      },
+    };
+    const task = createCaptureTask(api, {
+      knownJobId: () => undefined,
+      pollDelayMs: 1000,
+      hintAfterMs: 5000,
+      now: () => time,
+    });
+    const state = await runBulkTasks({
+      action: 'bulk-capture',
+      items: [{ id: 'a', name: 'a.png' }],
+      task,
+      sleep: async delay => { time += delay; },
+      onUpdate: update => {
+        const reason = update.items[0].reason;
+        if (notes[notes.length - 1] !== reason) notes.push(reason);
+      },
+    });
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', attempts: 1 });
+    expect(state.counts.failed).toBe(0);
+    expect(polls).toBe(8);
+    expect(time).toBeGreaterThanOrEqual(5000);
+    expect(notes).toContainEqual(expect.stringMatching(HINT));
+    expect(notes[notes.length - 1]).toBe('Capture succeeded.');
+  });
+
+  it('shows and clears the hint during a full-queue wait that lasts longer than the hint delay without failing', async () => {
+    let time = 0;
+    let createCalls = 0;
+    let polls = 0;
+    const notes: (string | undefined)[] = [];
+    const createKeys: string[] = [];
+    const api: CaptureApi = {
+      asset: async id => asset(id),
+      requestCapture: async (current, key) => {
+        createCalls++;
+        createKeys.push(key);
+        if (createCalls <= 6) throw new ApiError(503, 'BUSY', 'Capture queue is full.');
+        return job('job-queued', current.id, 'queued');
+      },
+      capture: async id => {
+        polls++;
+        return polls === 1 ? job(id, 'a', 'running') : job(id, 'a', 'succeeded');
+      },
+    };
+    let next = 0;
+    const task = createCaptureTask(api, {
+      knownJobId: () => undefined,
+      pollDelayMs: 1000,
+      queueDelayMs: 1000,
+      hintAfterMs: 5000,
+      now: () => time,
+    });
+    const state = await runBulkTasks({
+      action: 'bulk-capture',
+      items: [{ id: 'a', name: 'a.png' }],
+      task,
+      keys: createIntentKeyStore(() => 'k' + ++next),
+      sleep: async delay => { time += delay; },
+      onUpdate: update => {
+        const reason = update.items[0].reason;
+        if (notes[notes.length - 1] !== reason) notes.push(reason);
+      },
+    });
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', attempts: 1 });
+    expect(createCalls).toBe(7);
+    expect(new Set(createKeys).size).toBe(7);
+    expect(notes).toContainEqual(expect.stringMatching(HINT));
+    expect(notes).toContain(undefined);
+    expect(state.counts.failed).toBe(0);
+  });
+
+  it('treats another job finishing as progress for a queued job and clears its hint', async () => {
+    let time = 0;
+    const notesByAsset: Record<string, (string | undefined)[]> = { a: [], b: [] };
+    let waiters: (() => void)[] = [];
+    const flush = () => {
+      const waiting = waiters;
+      waiters = [];
+      for (const resolve of waiting) resolve();
+    };
+    const sleep = (ms: number) =>
+      new Promise<void>(resolve => {
+        waiters.push(() => {
+          time += ms;
+          resolve();
+        });
+        if (waiters.length >= 2) flush();
+        else setTimeout(() => { if (waiters.length > 0) flush(); }, 0);
+      });
+    const api: CaptureApi = {
+      asset: async id => asset(id),
+      requestCapture: async current => job('job-' + current.id, current.id, 'queued'),
+      capture: async id => {
+        if (id === 'job-a') return job(id, 'a', time < 7000 ? 'queued' : 'succeeded');
+        if (time < 3000) return job(id, 'b', 'queued');
+        if (time < 5000) return job(id, 'b', 'running');
+        return job(id, 'b', 'succeeded');
+      },
+    };
+    const task = createCaptureTask(api, {
+      knownJobId: () => undefined,
+      pollDelayMs: 1000,
+      hintAfterMs: 3000,
+      now: () => time,
+    });
+    const state = await runBulkTasks({
+      action: 'bulk-capture',
+      items: [{ id: 'a', name: 'a.png' }, { id: 'b', name: 'b.png' }],
+      task,
+      concurrency: 2,
+      sleep,
+      onUpdate: update => {
+        for (const item of update.items) {
+          const list = notesByAsset[item.id];
+          if (list[list.length - 1] !== item.reason) list.push(item.reason);
+        }
+      },
+    });
+    expect(state.counts).toMatchObject({ succeeded: 2, failed: 0, cancelled: 0 });
+    expect(notesByAsset.a).toContainEqual(expect.stringMatching(HINT));
+    const hintIndex = notesByAsset.a.findIndex(note => HINT.test(note ?? ''));
+    expect(notesByAsset.a.slice(hintIndex + 1)).toContain(undefined);
+  });
+
+  it('reports failed jobs with their code and worker hint and treats worker unavailable as a definite failure', async () => {
     let createCalls = 0;
     const failedApi: CaptureApi = {
       asset: async id => asset(id),
-      requestCapture: async (current) => {
+      requestCapture: async current => {
         createCalls++;
         return job('job-fail-' + createCalls, current.id, 'queued');
       },
@@ -143,30 +279,12 @@ describe('createCaptureTask', () => {
     const failed = await runBulkTasks({
       action: 'bulk-capture',
       items: [{ id: 'a', name: 'a.png' }],
-      task: createCaptureTask(failedApi, { knownJobId: () => undefined, pollDelayMs: 1, stallMs: 1000 }),
+      task: createCaptureTask(failedApi, { knownJobId: () => undefined, pollDelayMs: 1, hintAfterMs: 1000 }),
       sleep: noSleep,
     });
     expect(failed.items[0].status).toBe('failed');
     expect(failed.items[0].reason).toMatch(/WORKER_LOST/);
     expect(failed.items[0].reason).toMatch(/worker may not be running/i);
-
-    let stalledCreate = 0;
-    const stalledApi: CaptureApi = {
-      asset: async id => asset(id),
-      requestCapture: async (current) => {
-        stalledCreate++;
-        return job('job-stall', current.id, 'queued');
-      },
-      capture: async id => job(id, 'b', 'queued'),
-    };
-    const stalled = await runBulkTasks({
-      action: 'bulk-capture',
-      items: [{ id: 'b', name: 'b.png' }],
-      task: createCaptureTask(stalledApi, { knownJobId: () => undefined, pollDelayMs: 2, stallMs: 6 }),
-    });
-    expect(stalled.items[0].status).toBe('failed');
-    expect(stalled.items[0].reason).toMatch(/worker may not be running/i);
-    expect(stalledCreate).toBe(1);
 
     const unavailableApi: CaptureApi = {
       asset: async id => asset(id),
@@ -190,7 +308,7 @@ describe('createCaptureTask', () => {
     let createCalls = 0;
     const api: CaptureApi = {
       asset: async id => asset(id),
-      requestCapture: async (current) => {
+      requestCapture: async current => {
         createCalls++;
         return job('job-' + current.id, current.id, 'queued');
       },
@@ -208,12 +326,59 @@ describe('createCaptureTask', () => {
         knownJobId: () => undefined,
         onJobCreated: (_assetId, jobId) => createdJobs.push(jobId),
         pollDelayMs: 50,
-        stallMs: 1000,
+        hintAfterMs: 1000,
       }),
     });
     expect(createCalls).toBe(1);
     expect(createdJobs).toEqual(['job-a']);
     expect(state.counts.cancelled).toBe(2);
     expect(state.items.every(item => item.status === 'cancelled')).toBe(true);
+  });
+
+  it('waits for an in-flight capture create on cancel and keeps the created job in the cancel offer', async () => {
+    const controller = new AbortController();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const createdJobs: string[] = [];
+    const settledJobs: string[] = [];
+    let created = false;
+    const snapshots: { status: string; reason?: string }[] = [];
+    const api: CaptureApi = {
+      asset: async id => asset(id),
+      requestCapture: async current => {
+        created = true;
+        await gate;
+        return job('job-created-during-cancel', current.id, 'queued');
+      },
+      capture: async id => job(id, 'a', 'queued'),
+    };
+    const pending = runBulkTasks({
+      action: 'bulk-capture',
+      items: [{ id: 'a', name: 'a.png' }, { id: 'b', name: 'b.png' }],
+      concurrency: 1,
+      signal: controller.signal,
+      task: createCaptureTask(api, {
+        knownJobId: () => undefined,
+        onJobCreated: (_assetId, jobId) => createdJobs.push(jobId),
+        onJobSettled: jobId => settledJobs.push(jobId),
+        pollDelayMs: 50,
+        hintAfterMs: 1000,
+      }),
+      onUpdate: update => {
+        const first = update.items[0];
+        snapshots.push({ status: first.status, reason: first.reason });
+      },
+    });
+    await expect.poll(() => created).toBe(true);
+    controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(snapshots.some(item => item.status === 'running' && item.reason === 'Cancelling…')).toBe(true);
+    release();
+    const state = await pending;
+    expect(state.items[0].status).toBe('cancelled');
+    expect(state.items[0].reason).toMatch(/capture job/i);
+    expect(state.items[1].status).toBe('cancelled');
+    expect(createdJobs).toEqual(['job-created-during-cancel']);
+    expect(settledJobs).toEqual([]);
   });
 });

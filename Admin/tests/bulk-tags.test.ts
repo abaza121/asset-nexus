@@ -211,3 +211,56 @@ describe('createTagTask', () => {
     expect(keys).toEqual(['same-key', 'same-key']);
   });
 });
+
+describe('applied changes after a lost answer', () => {
+  it('counts an applied add whose answer was lost as succeeded on retry', async () => {
+    let storedTags = ['wood'];
+    let saves = 0;
+    const api: TagApi = {
+      asset: async id => asset(id),
+      annotations: async id => annotation(id, { tags: [...storedTags] }),
+      saveAnnotation: async (id, payload) => {
+        void id;
+        saves++;
+        storedTags = [...payload.tags];
+        throw new ApiError(0, 'UNKNOWN_OUTCOME', 'Outcome uncertain.');
+      },
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-tag-add',
+      items: [{ id: 'a', name: 'a.png' }],
+      task: createTagTask(api, { mode: 'add', tags: ['new'], hasDraft: () => false }),
+      keys: createIntentKeyStore(() => 'same-key'),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', attempts: 2 });
+    expect(state.items[0].reason).toMatch(/already in place on retry/i);
+    expect(saves).toBe(1);
+    expect(storedTags).toEqual(['wood', 'new']);
+  });
+
+  it('counts an applied removal whose answer was lost as succeeded on retry', async () => {
+    let storedTags = ['wood', 'crate'];
+    let saves = 0;
+    const api: TagApi = {
+      asset: async id => asset(id),
+      annotations: async id => annotation(id, { tags: [...storedTags] }),
+      saveAnnotation: async (_id, payload) => {
+        saves++;
+        storedTags = [...payload.tags];
+        throw new ApiError(0, 'UNKNOWN_OUTCOME', 'Outcome uncertain.');
+      },
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-tag-remove',
+      items: [{ id: 'a', name: 'a.png' }],
+      task: createTagTask(api, { mode: 'remove', tags: ['crate'], hasDraft: () => false }),
+      keys: createIntentKeyStore(() => 'same-key'),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', attempts: 2 });
+    expect(state.items[0].reason).toMatch(/already removed on retry/i);
+    expect(saves).toBe(1);
+    expect(storedTags).toEqual(['wood']);
+  });
+});

@@ -1,6 +1,6 @@
 import type { IntentKeyStore } from './assetLifecycle';
 import { createIntentKeyStore, shouldReuseIntentKey } from './assetLifecycle';
-import { abortError, defaultSleep, raceAbort } from './queueUtils';
+import { abortError, defaultSleep } from './queueUtils';
 
 export class BulkDefinitiveError extends Error {
   readonly definitive = true;
@@ -48,6 +48,8 @@ export interface BulkTaskContext {
   readonly key: string;
   rotateKey(): void;
   sleep(ms: number): Promise<void>;
+  setNote(note: string | undefined): void;
+  commit<T>(operation: () => Promise<T>): Promise<T>;
 }
 
 export type BulkOutcome = { status: 'succeeded'; reason?: string } | { status: 'skipped'; reason: string };
@@ -93,6 +95,15 @@ function defaultDescribeError(error: unknown): string {
   return error instanceof Error ? error.message : 'Action failed.';
 }
 
+function isAbortError(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError';
+}
+
+function cancelledReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  return message && message !== 'Aborted' && message !== 'Cancelled.' ? message : 'Cancelled.';
+}
+
 export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options: BulkRunOptions<T>): Promise<BulkRunState> {
   const concurrency = Math.max(1, options.concurrency ?? 2);
   const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
@@ -105,25 +116,36 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
   const results = new Map<string, BulkItemResult>(
     order.map(item => [item.id, { id: item.id, name: item.name, status: 'queued' as const, attempts: 0 }]),
   );
+  const activeItems = new Map<string, { controller: AbortController; inCommit: number }>();
   const snapshot = (): BulkRunState => {
     const items = order.map(item => ({ ...results.get(item.id)! }));
     return { items, counts: countBulkItems(items) };
   };
   const emit = () => options.onUpdate?.(snapshot());
+  const update = (id: string, patch: Partial<BulkItemResult>) => {
+    const current = results.get(id)!;
+    results.set(id, { ...current, ...patch });
+    emit();
+  };
 
   const external = options.signal;
   let cancelled = external?.aborted ?? false;
   const cancelQueued = () => {
     for (const item of order) {
       const result = results.get(item.id);
-      if (result?.status === 'queued') {
-        results.set(item.id, { ...result, status: 'cancelled', reason: 'Cancelled.' });
-      }
+      if (result?.status === 'queued') results.set(item.id, { ...result, status: 'cancelled', reason: 'Cancelled.' });
     }
   };
   const onExternalAbort = () => {
     cancelled = true;
     cancelQueued();
+    for (const [id, active] of activeItems) {
+      active.controller.abort();
+      if (active.inCommit > 0) {
+        const current = results.get(id);
+        if (current?.status === 'running') results.set(id, { ...current, reason: 'Cancelling…' });
+      }
+    }
     emit();
   };
   if (external && !external.aborted) external.addEventListener('abort', onExternalAbort, { once: true });
@@ -134,18 +156,11 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
   }
   emit();
 
-  const update = (id: string, patch: Partial<BulkItemResult>) => {
-    const current = results.get(id)!;
-    results.set(id, { ...current, ...patch });
-    emit();
-  };
-
   let next = 0;
   async function processItem(item: T): Promise<void> {
     const controller = new AbortController();
-    const onAbort = () => controller.abort();
-    if (cancelled || external?.aborted) controller.abort();
-    external?.addEventListener('abort', onAbort, { once: true });
+    const active = { controller, inCommit: 0 };
+    activeItems.set(item.id, active);
     let attempt = 0;
     let key = keys.keyFor(options.action, item.id);
     const context: BulkTaskContext = {
@@ -163,23 +178,31 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
         key = keys.keyFor(options.action, item.id);
       },
       sleep: ms => sleep(ms, controller.signal),
+      setNote(note) {
+        const current = results.get(item.id);
+        if (current?.status === 'running' && current.reason !== note) update(item.id, { reason: note });
+      },
+      async commit<X>(operation: () => Promise<X>): Promise<X> {
+        if (controller.signal.aborted) throw abortError();
+        active.inCommit++;
+        try {
+          return await operation();
+        } finally {
+          active.inCommit--;
+        }
+      },
     };
     try {
       while (true) {
         if (cancelled || external?.aborted || controller.signal.aborted) {
-          keys.settle(options.action, item.id, abortError());
+          keys.rotate(options.action, item.id);
           update(item.id, { status: 'cancelled', reason: 'Cancelled.' });
           return;
         }
         attempt++;
         update(item.id, { status: 'running', attempts: attempt, reason: undefined });
         try {
-          const outcome = await raceAbort(options.task(item, context), controller.signal);
-          if (cancelled || external?.aborted || controller.signal.aborted) {
-            keys.settle(options.action, item.id, abortError());
-            update(item.id, { status: 'cancelled', reason: 'Cancelled.' });
-            return;
-          }
+          const outcome = await options.task(item, context);
           if (outcome.status === 'skipped') {
             keys.settle(options.action, item.id);
             update(item.id, { status: 'skipped', reason: outcome.reason });
@@ -189,9 +212,14 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
           update(item.id, { status: 'succeeded', reason: outcome.reason });
           return;
         } catch (error) {
+          if (isAbortError(error)) {
+            keys.rotate(options.action, item.id);
+            update(item.id, { status: 'cancelled', reason: cancelledReason(error) });
+            return;
+          }
           if (cancelled || external?.aborted || controller.signal.aborted) {
             keys.settle(options.action, item.id, error);
-            update(item.id, { status: 'cancelled', reason: 'Cancelled.' });
+            update(item.id, { status: 'failed', reason: describeError(error) });
             return;
           }
           if (shouldReuseIntentKey(error) && attempt < maxAttempts) {
@@ -199,7 +227,7 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
             try {
               await sleep(delay, controller.signal);
             } catch {
-              keys.settle(options.action, item.id, error);
+              keys.rotate(options.action, item.id);
               update(item.id, { status: 'cancelled', reason: 'Cancelled.' });
               return;
             }
@@ -211,7 +239,7 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
         }
       }
     } finally {
-      external?.removeEventListener('abort', onAbort);
+      activeItems.delete(item.id);
     }
   }
 

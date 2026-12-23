@@ -146,6 +146,7 @@ describe('runBulkTasks', () => {
         context.rotateKey();
         keys.push(context.key);
         if (started.length === 2) controller.abort();
+        if (context.signal.aborted) throw new DOMException('Aborted', 'AbortError');
         await new Promise<void>((_resolve, reject) => {
           context.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
         });
@@ -156,6 +157,94 @@ describe('runBulkTasks', () => {
     expect(state.counts).toEqual({ total: 4, queued: 0, running: 0, succeeded: 0, skipped: 0, failed: 0, cancelled: 4 });
     expect(state.items.every(item => item.status === 'cancelled')).toBe(true);
     expect(keys).toEqual(['key-1', 'key-2', 'key-3', 'key-4']);
+  });
+
+  it('waits for an in-flight commit on cancel, shows Cancelling and records the real success', async () => {
+    const controller = new AbortController();
+    let release!: () => void;
+    const snapshots: BulkItemResult[][] = [];
+    let started = false;
+    const pending = runBulkTasks({
+      action: 'bulk-commit',
+      items: items(2),
+      concurrency: 1,
+      signal: controller.signal,
+      sleep: noSleep,
+      onUpdate: state => snapshots.push(state.items),
+      task: async (item, context) => {
+        if (item.id === 'a0') {
+          await context.commit(
+            () =>
+              new Promise<void>(resolve => {
+                started = true;
+                release = resolve;
+              }),
+          );
+          return { status: 'succeeded', reason: 'Saved.' };
+        }
+        return { status: 'succeeded' };
+      },
+    });
+    await expect.poll(() => started).toBe(true);
+    controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const cancelling = snapshots.find(snapshot => snapshot[0]?.status === 'running' && snapshot[0]?.reason === 'Cancelling…');
+    expect(cancelling).toBeDefined();
+    release();
+    const state = await pending;
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', reason: 'Saved.', attempts: 1 });
+    expect(state.items[1]).toMatchObject({ status: 'cancelled', attempts: 0 });
+    expect(state.counts).toMatchObject({ succeeded: 1, cancelled: 1, failed: 0 });
+  });
+
+  it('records a definite failure from an in-flight commit after cancel as failed, not cancelled', async () => {
+    const controller = new AbortController();
+    let rejectCommit!: (error: unknown) => void;
+    let started = false;
+    const pending = runBulkTasks({
+      action: 'bulk-commit',
+      items: items(1),
+      concurrency: 1,
+      signal: controller.signal,
+      sleep: noSleep,
+      task: async (_item, context) => {
+        await context.commit(
+          () =>
+            new Promise<void>((_resolve, reject) => {
+              started = true;
+              rejectCommit = reject;
+            }),
+        );
+        return { status: 'succeeded' };
+      },
+    });
+    await expect.poll(() => started).toBe(true);
+    controller.abort();
+    rejectCommit(new ApiError(409, 'REVISION_CONFLICT', 'Version conflict.'));
+    const state = await pending;
+    expect(state.items[0]).toMatchObject({ status: 'failed', reason: 'Version conflict.', attempts: 1 });
+    expect(state.counts).toMatchObject({ failed: 1, cancelled: 0 });
+  });
+
+  it('handles setNote updates and clears notes when asked', async () => {
+    const reasons: (string | undefined)[] = [];
+    const state = await runBulkTasks({
+      action: 'bulk-note',
+      items: items(1),
+      sleep: noSleep,
+      onUpdate: update => {
+        const reason = update.items[0].reason;
+        if (reasons[reasons.length - 1] !== reason) reasons.push(reason);
+      },
+      task: async (_item, context) => {
+        context.setNote('Waiting for the capture worker.');
+        context.setNote(undefined);
+        return { status: 'succeeded' };
+      },
+    });
+    expect(reasons).toContain('Waiting for the capture worker.');
+    expect(reasons[reasons.length - 1]).toBeUndefined();
+    expect(state.items[0].status).toBe('succeeded');
   });
 
   it('merges retry results and counts only updated states', () => {

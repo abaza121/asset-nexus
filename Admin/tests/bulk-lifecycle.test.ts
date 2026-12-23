@@ -107,3 +107,55 @@ describe('createLifecycleTask', () => {
     expect(pending.items[0].reason).toMatch(/unavailable|started/i);
   });
 });
+
+describe('applied lifecycle changes after a lost answer', () => {
+  it('counts an applied archive whose answer was lost as succeeded on retry', async () => {
+    let archived = false;
+    let calls = 0;
+    const api: LifecycleTaskApi = {
+      asset: async id => asset(id, archived ? { archivedAt: '2026-12-23T00:00:00Z' } : {}),
+      archiveAsset: async (id) => {
+        calls++;
+        archived = true;
+        void id;
+        throw new ApiError(0, 'UNKNOWN_OUTCOME', 'Outcome uncertain.');
+      },
+      restoreAsset: async id => asset(id),
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-archive',
+      items: [{ id: 'a', name: 'a' }],
+      task: createLifecycleTask(api, 'archive'),
+      keys: createIntentKeyStore(() => 'same-key'),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', attempts: 2 });
+    expect(state.items[0].reason).toMatch(/already archived on retry/i);
+    expect(calls).toBe(1);
+  });
+
+  it('counts an applied restore whose answer was lost as succeeded on retry', async () => {
+    let archived = true;
+    let calls = 0;
+    const api: LifecycleTaskApi = {
+      asset: async id => asset(id, archived ? { archivedAt: '2026-12-23T00:00:00Z' } : {}),
+      archiveAsset: async id => asset(id),
+      restoreAsset: async (id) => {
+        calls++;
+        archived = false;
+        void id;
+        throw new ApiError(0, 'UNKNOWN_OUTCOME', 'Outcome uncertain.');
+      },
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-restore',
+      items: [{ id: 'a', name: 'a' }],
+      task: createLifecycleTask(api, 'restore'),
+      keys: createIntentKeyStore(() => 'same-key'),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'succeeded', attempts: 2 });
+    expect(state.items[0].reason).toMatch(/already restored on retry/i);
+    expect(calls).toBe(1);
+  });
+});

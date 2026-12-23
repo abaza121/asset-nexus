@@ -2,6 +2,7 @@ import { ApiError, type Annotation, type Asset } from '../../api/client';
 import { hasDraft } from '../annotations/annotationDrafts';
 import { shouldReuseIntentKey } from './assetLifecycle';
 import { BulkDefinitiveError, type BulkTask } from './bulkRunner';
+import { abortError } from './queueUtils';
 
 export type TagMode = 'add' | 'remove';
 
@@ -115,17 +116,36 @@ export function createTagTask(api: TagApi, options: TagTaskOptions): BulkTask {
       return { status: 'skipped', reason: 'Annotation is stale for the current asset revision.' };
     }
     const change = computeTagChange(annotation.tags, options.tags, options.mode);
-    if (change.status === 'skipped') return { status: 'skipped', reason: change.reason };
+    if (change.status === 'skipped') {
+      if (context.attempt > 1 && change.reason.startsWith('Nothing would change')) {
+        const lower = (value: string) => value.toLowerCase();
+        if (options.mode === 'add') {
+          const allPresent = options.tags.every(tag => annotation.tags.some(existing => lower(existing) === lower(tag)));
+          if (allPresent) {
+            return { status: 'succeeded', reason: 'Tags were already in place on retry; the earlier uncertain attempt was applied.' };
+          }
+        } else {
+          const allAbsent = options.tags.every(tag => !annotation.tags.some(existing => lower(existing) === lower(tag)));
+          if (allAbsent) {
+            return { status: 'succeeded', reason: 'Tags were already removed on retry; the earlier uncertain attempt was applied.' };
+          }
+        }
+      }
+      return { status: 'skipped', reason: change.reason };
+    }
+    if (context.signal.aborted) throw abortError();
     try {
-      await api.saveAnnotation(
-        asset.id,
-        {
-          assetRevision: asset.revision,
-          expectedVersion: annotation.version,
-          tags: change.tags,
-          description: annotation.description,
-        },
-        context.key,
+      await context.commit(() =>
+        api.saveAnnotation(
+          asset.id,
+          {
+            assetRevision: asset.revision,
+            expectedVersion: annotation.version,
+            tags: change.tags,
+            description: annotation.description,
+          },
+          context.key,
+        ),
       );
     } catch (error) {
       if (error instanceof BulkDefinitiveError) throw error;
