@@ -5,14 +5,20 @@ use crate::{
     library, ordinary_path, thumbnails,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{Method, header},
     response::{IntoResponse, Response},
 };
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 use std::{io::Write, sync::Arc};
+/// The most one catalog response may hold: Unity's JSON limit.
 pub const CATALOG_CAP: usize = 5 * 1024 * 1024;
+/// The size at which a page ends and links to the next one.
+pub const CATALOG_PAGE_TARGET: usize = 4 * 1024 * 1024;
+/// Room for the end of a page that has a `next` link.
+const PAGE_END: usize =
+    r#"],"next":"catalog.json?after=00000000-0000-0000-0000-000000000000"}"#.len();
 struct Capped(Vec<u8>);
 impl Write for Capped {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -31,7 +37,7 @@ fn serialize<T: serde::Serialize>(out: &mut Capped, value: &T) -> ApiResult<()> 
         ApiError::new(
             503,
             "CATALOG_TOO_LARGE",
-            "Catalog exceeds Unity's 5 MiB JSON limit; use a smaller library.",
+            "A catalog entry exceeds Unity's 5 MiB JSON limit.",
         )
     })
 }
@@ -105,7 +111,9 @@ fn model_preview(app: &App, capture: &str) -> ApiResult<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn projection(app: &App) -> ApiResult<Vec<u8>> {
+/// One page of the catalog: assets in ID order after `after`, up to `target` bytes.
+/// A single entry larger than `target` is returned on its own.
+fn projection_page(app: &App, after: Option<&str>, target: usize) -> ApiResult<Vec<u8>> {
     let mut db = app.store.connect()?;
     let tx = db.transaction()?;
     let library: String = tx.query_row("SELECT id FROM library", [], |r| r.get(0))?;
@@ -114,10 +122,11 @@ pub fn projection(app: &App) -> ApiResult<Vec<u8>> {
         .write_all(b"{\"schemaVersion\":1,\"name\":\"Asset Nexus local library\",\"catalogId\":")?;
     serialize(&mut output, &library)?;
     output.write_all(b",\"assets\":[")?;
-    let mut statement=tx.prepare("SELECT id,relative_path,name,asset_type,extension,size_bytes,revision FROM assets WHERE available=1 AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id")?;
+    let mut statement=tx.prepare("SELECT id,relative_path,name,asset_type,extension,size_bytes,revision FROM assets WHERE available=1 AND archived_at IS NULL AND deleted_at IS NULL AND id>?1 ORDER BY id")?;
     let mut companion_statement = tx.prepare("SELECT relative_path,size_bytes FROM asset_companions WHERE asset_id=?1 ORDER BY relative_path")?;
-    let mut rows = statement.query([])?;
-    let mut first = true;
+    let mut rows = statement.query([after.unwrap_or("")])?;
+    let mut last: Option<String> = None;
+    let mut more = false;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
         let relative: String = row.get(1)?;
@@ -181,23 +190,51 @@ pub fn projection(app: &App) -> ApiResult<Vec<u8>> {
                 asset["thumbnail"] = json!(format!("previews/{id}/{revision}.png"));
             }
         }
-        if !first {
-            output.write_all(b",").map_err(|_| {
-                ApiError::new(503, "CATALOG_TOO_LARGE", "Catalog exceeds the 5 MiB limit.")
-            })?;
+        let mut entry = Capped(Vec::new());
+        serialize(&mut entry, &asset)?;
+        if last.is_some() {
+            if output.0.len() + 1 + entry.0.len() + PAGE_END > target {
+                more = true;
+                break;
+            }
+            output.write_all(b",").map_err(too_large)?;
         }
-        first = false;
-        serialize(&mut output, &asset)?;
+        output.write_all(&entry.0).map_err(too_large)?;
+        last = Some(id);
     }
-    output
-        .write_all(b"]}")
-        .map_err(|_| ApiError::new(503, "CATALOG_TOO_LARGE", "Catalog exceeds the 5 MiB limit."))?;
+    output.write_all(b"]").map_err(too_large)?;
+    if let Some(last) = last.filter(|_| more) {
+        output.write_all(b",\"next\":").map_err(too_large)?;
+        serialize(&mut output, &format!("catalog.json?after={last}"))?;
+    }
+    output.write_all(b"}").map_err(too_large)?;
     Ok(output.0)
 }
-pub async fn catalog(State(app): State<Arc<App>>, method: Method) -> ApiResult<Response> {
-    let bytes = tokio::task::spawn_blocking(move || projection(&app))
-        .await
-        .map_err(|_| ApiError::new(500, "INTERNAL_ERROR", "Catalog projection failed."))??;
+fn too_large(_: std::io::Error) -> ApiError {
+    ApiError::new(503, "CATALOG_TOO_LARGE", "Catalog exceeds the 5 MiB limit.")
+}
+#[derive(serde::Deserialize)]
+pub struct CatalogQuery {
+    after: Option<String>,
+}
+pub async fn catalog(
+    State(app): State<Arc<App>>,
+    query: std::result::Result<Query<CatalogQuery>, axum::extract::rejection::QueryRejection>,
+    method: Method,
+) -> ApiResult<Response> {
+    let Query(CatalogQuery { after }) = query.map_err(|_| ApiError::validation())?;
+    // Only the canonical form the server links to, so that it orders like the stored IDs.
+    if after
+        .as_deref()
+        .is_some_and(|value| !uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value))
+    {
+        return Err(ApiError::validation());
+    }
+    let bytes = tokio::task::spawn_blocking(move || {
+        projection_page(&app, after.as_deref(), CATALOG_PAGE_TARGET)
+    })
+    .await
+    .map_err(|_| ApiError::new(500, "INTERNAL_ERROR", "Catalog projection failed."))??;
     let length = bytes.len();
     Ok((
         [
@@ -254,4 +291,90 @@ pub async fn preview(
         },
     )
         .into_response())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn library(count: usize) -> (tempfile::TempDir, App, Vec<String>) {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        for index in 0..count {
+            std::fs::write(root.join(format!("{index:03}.wav")), format!("{index}")).unwrap();
+        }
+        let app = App::for_test(&root.canonicalize().unwrap(), &t.path().join("state"));
+        library::scan(&app.store, &app.root, &app.shutdown).unwrap();
+        let db = app.store.connect().unwrap();
+        let ids = db
+            .prepare("SELECT id FROM assets ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<String>, _>>()
+            .unwrap();
+        (t, app, ids)
+    }
+
+    /// Follows `next` links and returns the IDs on each page.
+    fn pages(app: &App, target: usize) -> Vec<Vec<String>> {
+        let mut after: Option<String> = None;
+        let mut pages = Vec::new();
+        loop {
+            let bytes = projection_page(app, after.as_deref(), target).unwrap();
+            let page: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(page["schemaVersion"], 1);
+            assert!(page["catalogId"].is_string());
+            let ids: Vec<String> = page["assets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|asset| asset["id"].as_str().unwrap().to_owned())
+                .collect();
+            assert!(bytes.len() <= target || ids.len() <= 1, "{}", bytes.len());
+            pages.push(ids.clone());
+            let Some(next) = page.get("next") else {
+                return pages;
+            };
+            let next = next.as_str().unwrap();
+            assert_eq!(next, format!("catalog.json?after={}", ids.last().unwrap()));
+            after = next.strip_prefix("catalog.json?after=").map(str::to_owned);
+        }
+    }
+
+    #[test]
+    fn pages_hold_every_available_asset_exactly_once_in_id_order() {
+        let (_t, app, mut ids) = library(30);
+        let db = app.store.connect().unwrap();
+        db.execute("UPDATE assets SET archived_at='now' WHERE id=?1", [&ids[3]])
+            .unwrap();
+        db.execute("UPDATE assets SET available=0 WHERE id=?1", [&ids[7]])
+            .unwrap();
+        db.execute("UPDATE assets SET deleted_at='now' WHERE id=?1", [&ids[11]])
+            .unwrap();
+        for index in [11, 7, 3] {
+            ids.remove(index);
+        }
+        for target in [800, 1500, 4000] {
+            let found = pages(&app, target);
+            assert!(found.len() > 1, "{target}");
+            assert_eq!(found.concat(), ids, "{target}");
+        }
+        assert_eq!(pages(&app, CATALOG_PAGE_TARGET), [ids]);
+    }
+
+    #[test]
+    fn an_entry_above_the_target_is_returned_alone() {
+        let (_t, app, ids) = library(3);
+        let found = pages(&app, 10);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found.concat(), ids);
+    }
+
+    #[test]
+    fn an_empty_library_is_one_page_without_a_next_link() {
+        let (_t, app, _) = library(0);
+        assert_eq!(pages(&app, 10), [Vec::<String>::new()]);
+    }
 }

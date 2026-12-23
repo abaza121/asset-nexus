@@ -259,6 +259,10 @@ export type Catalog = {
     name: string;
     catalogId: string;
     assets: Array<CatalogAsset>;
+    /**
+     * Relative link to the following page, such as catalog.json?after={assetId}. Absent on the last page.
+     */
+    next?: string;
 };
 
 export type LookupRequest = {
@@ -1302,7 +1306,12 @@ export type Operation38Response = Operation38Responses[keyof Operation38Response
 export type Operation23Data = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Asset ID taken from a next link.
+         */
+        after?: string;
+    };
     url: '/catalog.json';
 };
 
@@ -1327,7 +1336,12 @@ export type Operation23Response = Operation23Responses[keyof Operation23Response
 export type Operation39Data = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Asset ID taken from a next link.
+         */
+        after?: string;
+    };
     url: '/catalog.json';
 };
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "Asset Nexus loopback API",
     "version": "1.0.0",
-    "description": "One local library. Bind only IPv4 127.0.0.1; exact configured Host/Origin; no CORS. Tokens are operator-created owner-only files. Agents cannot approve drafts, modify human annotations, upload/rescan/archive/delete or read private history. Model/confidence are unverified claims. No automatic external image upload or required inference provider. Agent budgets: 60 metadata and 6 capture requests/minute/principal. JSON 64 KiB, catalog 5 MiB, lookup 200 revisions, thumbnail/evidence 2 MiB, asset 150 MiB. Scans 100000 entries/depth 64; uploads 2, file responses 16. Capture queue 32, active 2, lease 30 seconds renewed every 10, total job 60 seconds. Retain receipts/evidence/history; uncertainty never permits repeating an effect."
+    "description": "One local library. Bind only IPv4 127.0.0.1; exact configured Host/Origin; no CORS. Tokens are operator-created owner-only files. Agents cannot approve drafts, modify human annotations, upload/rescan/archive/delete or read private history. Model/confidence are unverified claims. No automatic external image upload or required inference provider. Agent budgets: 60 metadata and 6 capture requests/minute/principal. JSON 64 KiB, catalog 5 MiB per response (pages end near 4 MiB and link with next), lookup 200 revisions, thumbnail/evidence 2 MiB, asset 150 MiB. Scans 100000 entries/depth 64; uploads 2, file responses 16. Capture queue 32, active 2, lease 30 seconds renewed every 10, total job 60 seconds. Retain receipts/evidence/history; uncertainty never permits repeating an effect."
   },
   "servers": [
     {
@@ -1142,6 +1142,10 @@
             "items": {
               "$ref": "#/components/schemas/CatalogAsset"
             }
+          },
+          "next": {
+            "type": "string",
+            "description": "Relative link to the following page, such as catalog.json?after={assetId}. Absent on the last page."
           }
         },
         "required": [
@@ -3285,9 +3289,19 @@
       "get": {
         "operationId": "operation23",
         "summary": "GET /catalog.json",
-        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. Lists available, unarchived assets in ID order, one page per response.",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Asset ID taken from a next link.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "x-roles": [],
         "responses": {
           "200": {
@@ -3315,9 +3329,19 @@
       "head": {
         "operationId": "operation39",
         "summary": "HEAD /catalog.json",
-        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body. Lists available, unarchived assets in ID order, one page per response.",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Asset ID taken from a next link.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "x-roles": [],
         "responses": {
           "200": {

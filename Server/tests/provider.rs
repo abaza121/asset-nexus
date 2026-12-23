@@ -439,7 +439,7 @@ async fn manifest_is_sorted_stable_bounded_and_excludes_private_drafts_and_unsup
 }
 
 #[tokio::test]
-async fn oversized_manifest_returns_explicit_catalog_too_large_without_truncation() {
+async fn a_library_larger_than_one_page_is_served_in_full_across_linked_pages() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("root");
     std::fs::create_dir(&root).unwrap();
@@ -453,7 +453,6 @@ async fn oversized_manifest_returns_explicit_catalog_too_large_without_truncatio
     let state = t.path().join("state");
     let admin_file = t.path().join("admin");
     let admin_id = create_token(&state, "admin", &admin_file).unwrap();
-    let admin = std::fs::read_to_string(admin_file).unwrap();
     let server = RunningServer::start(&root, &state, 0, None).await.unwrap();
     let c = reqwest::Client::new();
     let url = format!("{}/catalog.json", server.origin());
@@ -482,17 +481,43 @@ async fn oversized_manifest_returns_explicit_catalog_too_large_without_truncatio
         }
         tx.commit().unwrap();
     }
-    let _ = admin;
-    let response = c.get(&url).send().await.unwrap();
-    assert_eq!(response.status(), 503);
-    let error: serde_json::Value = response.json().await.unwrap();
-    assert_eq!(error["error"]["code"], "CATALOG_TOO_LARGE");
-    assert!(
-        error["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("5 MiB")
-    );
-    assert!(error.get("assets").is_none());
+    let mut next = "catalog.json".to_owned();
+    let mut found = Vec::new();
+    let mut pages = 0;
+    loop {
+        let url = format!("{}/{next}", server.origin());
+        let response = c.get(&url).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        let length = response.headers()["content-length"].clone();
+        let head = c.head(&url).send().await.unwrap();
+        assert_eq!(head.headers()["content-length"], length);
+        assert!(head.bytes().await.unwrap().is_empty());
+        let bytes = response.bytes().await.unwrap();
+        assert!(bytes.len() <= 4 * 1024 * 1024);
+        let page: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        found.extend(
+            page["assets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|asset| asset["id"].as_str().unwrap().to_owned()),
+        );
+        pages += 1;
+        match page.get("next") {
+            Some(link) => next = link.as_str().unwrap().to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(pages, 2);
+    assert_eq!(found.len(), 1300);
+    assert!(found.windows(2).all(|pair| pair[0] < pair[1]));
+    for invalid in ["x", "", "00000000-0000-0000-0000-00000000000A"] {
+        let response = c
+            .get(format!("{url}?after={invalid}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "{invalid}");
+    }
     server.stop().await;
 }

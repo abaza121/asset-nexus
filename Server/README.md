@@ -83,6 +83,8 @@ The delete is recorded before the first file is removed. If a file is in use the
 
 **Asset fields.** `archivedAt` is a timestamp or null. `origin` is `upload` or `scan`. `thumbnailUrl` is a root-relative public URL or null: the image itself for a PNG/JPEG within 2 MiB, 4096 pixels per side and 16 megapixels, or a model's successful capture preview. Listing reads image headers and file sizes only; the file and preview routes verify content when the image is requested.
 
+**Paged catalog.** `/catalog.json` lists available, unarchived assets in ID order. A response ends at about 4 MiB (never over 5 MiB) and then carries `"next": "catalog.json?after=<assetId>"`; the last page has no `next`. A library that fits in one response is served exactly as before. A client that ignores `next` sees only the first page.
+
 **Upgrading.** This version migrates the state database to schema 11 on first start. Older binaries then refuse that state directory, so back it up first if you may need to go back.
 
 ## Admin UI and capture worker

@@ -31,6 +31,27 @@ pub struct App {
     pub file_slots: Arc<tokio::sync::Semaphore>,
     _lease: std::fs::File,
 }
+#[cfg(test)]
+impl App {
+    /// An unserved application over an existing root and state, for projection tests.
+    pub(crate) fn for_test(root: &Path, state: &Path) -> Self {
+        let store = Store::open(state).unwrap();
+        let lease = store.lock_server().unwrap();
+        Self {
+            store,
+            root: root.to_path_buf(),
+            dist: None,
+            host: String::new(),
+            origin: String::new(),
+            shutdown: CancellationToken::new(),
+            catalog_lock: Arc::new(std::sync::Mutex::new(())),
+            scan_slot: Arc::new(tokio::sync::Semaphore::new(1)),
+            upload_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            file_slots: Arc::new(tokio::sync::Semaphore::new(16)),
+            _lease: lease,
+        }
+    }
+}
 pub struct RunningServer {
     pub address: SocketAddr,
     task: tokio::task::JoinHandle<()>,
