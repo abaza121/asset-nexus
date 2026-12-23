@@ -15,6 +15,18 @@ export type Asset = {
     available: boolean;
     discoveredAt: string;
     updatedAt: string;
+    /**
+     * Set while the asset is archived.
+     */
+    archivedAt: string | null;
+    /**
+     * upload: stored by the server. scan: placed in the library folder by the user.
+     */
+    origin: 'upload' | 'scan';
+    /**
+     * Root-relative public URL of the image itself or of a model capture preview.
+     */
+    thumbnailUrl: string | null;
 };
 
 export type AssetPage = {
@@ -247,6 +259,34 @@ export type Catalog = {
     name: string;
     catalogId: string;
     assets: Array<CatalogAsset>;
+    /**
+     * Relative link to the following page, such as catalog.json?after={assetId}. Absent on the last page.
+     */
+    next?: string;
+};
+
+export type LookupRequest = {
+    revisions: Array<string>;
+};
+
+export type LookupAsset = {
+    id: string;
+    name: string;
+    archived: boolean;
+};
+
+export type LookupMatch = {
+    revision: string;
+    assets: Array<LookupAsset>;
+};
+
+export type LookupResult = {
+    matches: Array<LookupMatch>;
+};
+
+export type DeletedAsset = {
+    id: string;
+    deletedAt: string;
 };
 
 export type Operation1Data = {
@@ -257,6 +297,10 @@ export type Operation1Data = {
         pageSize?: number;
         q?: string;
         type?: 'model' | 'image' | 'audio';
+        /**
+         * Agents always receive exclude.
+         */
+        archived?: 'exclude' | 'only';
     };
     url: '/api/v1/assets';
 };
@@ -287,6 +331,10 @@ export type Operation28Data = {
         pageSize?: number;
         q?: string;
         type?: 'model' | 'image' | 'audio';
+        /**
+         * Agents always receive exclude.
+         */
+        archived?: 'exclude' | 'only';
     };
     url: '/api/v1/assets';
 };
@@ -339,6 +387,36 @@ export type Operation2Responses = {
 };
 
 export type Operation2Response = Operation2Responses[keyof Operation2Responses];
+
+export type Operation49Data = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/assets/{id}';
+};
+
+export type Operation49Errors = {
+    /**
+     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / NOT_ARCHIVED / NOT_DELETABLE; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
+     */
+    default: Error;
+};
+
+export type Operation49Error = Operation49Errors[keyof Operation49Errors];
+
+export type Operation49Responses = {
+    /**
+     * Successful response
+     */
+    200: DeletedAsset;
+};
+
+export type Operation49Response = Operation49Responses[keyof Operation49Responses];
 
 export type Operation3Data = {
     body?: never;
@@ -643,7 +721,7 @@ export type Operation9Data = {
 
 export type Operation9Errors = {
     /**
-     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
+     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / ARCHIVED; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
      */
     default: Error;
 };
@@ -823,7 +901,7 @@ export type Operation13Data = {
 
 export type Operation13Errors = {
     /**
-     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
+     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / ARCHIVED; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
      */
     default: Error;
 };
@@ -1228,7 +1306,12 @@ export type Operation38Response = Operation38Responses[keyof Operation38Response
 export type Operation23Data = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Asset ID taken from a next link.
+         */
+        after?: string;
+    };
     url: '/catalog.json';
 };
 
@@ -1253,7 +1336,12 @@ export type Operation23Response = Operation23Responses[keyof Operation23Response
 export type Operation39Data = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Asset ID taken from a next link.
+         */
+        after?: string;
+    };
     url: '/catalog.json';
 };
 
@@ -1581,3 +1669,97 @@ export type Operation43Responses = {
 };
 
 export type Operation43Response = Operation43Responses[keyof Operation43Responses];
+
+export type Operation47Data = {
+    /**
+     * 64 KiB JSON limit; unknown fields rejected.
+     */
+    body: Empty;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/assets/{id}/archive';
+};
+
+export type Operation47Errors = {
+    /**
+     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
+     */
+    default: Error;
+};
+
+export type Operation47Error = Operation47Errors[keyof Operation47Errors];
+
+export type Operation47Responses = {
+    /**
+     * Successful response
+     */
+    200: Asset;
+};
+
+export type Operation47Response = Operation47Responses[keyof Operation47Responses];
+
+export type Operation48Data = {
+    /**
+     * 64 KiB JSON limit; unknown fields rejected.
+     */
+    body: Empty;
+    headers: {
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/assets/{id}/restore';
+};
+
+export type Operation48Errors = {
+    /**
+     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / DELETE_PENDING; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
+     */
+    default: Error;
+};
+
+export type Operation48Error = Operation48Errors[keyof Operation48Errors];
+
+export type Operation48Responses = {
+    /**
+     * Successful response
+     */
+    200: Asset;
+};
+
+export type Operation48Response = Operation48Responses[keyof Operation48Responses];
+
+export type Operation50Data = {
+    /**
+     * 64 KiB JSON limit; unknown fields rejected.
+     */
+    body: LookupRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/assets/lookup';
+};
+
+export type Operation50Errors = {
+    /**
+     * 400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.
+     */
+    default: Error;
+};
+
+export type Operation50Error = Operation50Errors[keyof Operation50Errors];
+
+export type Operation50Responses = {
+    /**
+     * Successful response
+     */
+    200: LookupResult;
+};
+
+export type Operation50Response = Operation50Responses[keyof Operation50Responses];

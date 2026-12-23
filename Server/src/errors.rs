@@ -28,6 +28,9 @@ impl ApiError {
     pub fn validation() -> Self {
         Self::new(422, "VALIDATION_ERROR", "Invalid request fields.")
     }
+    pub fn archived() -> Self {
+        Self::new(409, "ARCHIVED", "The asset is archived.")
+    }
     pub fn conflict() -> Self {
         Self::new(
             409,

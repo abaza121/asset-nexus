@@ -25,6 +25,11 @@ pub struct Asset {
     pub available: bool,
     pub discovered_at: String,
     pub updated_at: String,
+    pub archived_at: Option<String>,
+    /// `upload` for files the server stored itself, `scan` for files the user placed.
+    pub origin: &'static str,
+    /// Root-relative public URL; filled by the HTTP layer through `thumbnails`.
+    pub thumbnail_url: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +48,8 @@ pub fn asset_type(extension: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+// Columns are named so that a later migration cannot shift what a row means.
+const COLUMNS: &str = "a.id,a.relative_path,a.name,a.asset_type,a.extension,a.size_bytes,a.revision,a.available,a.discovered_at,a.updated_at,a.archived_at,EXISTS(SELECT 1 FROM uploads u WHERE u.id=a.id AND u.stage='done')";
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Asset> {
     Ok(Asset {
         id: r.get(0)?,
@@ -55,21 +62,43 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Asset> {
         available: r.get(7)?,
         discovered_at: r.get(8)?,
         updated_at: r.get(9)?,
+        archived_at: r.get(10)?,
+        origin: if r.get(11)? { "upload" } else { "scan" },
+        thumbnail_url: None,
     })
 }
+/// Returns the record unless it has been permanently deleted. Archived assets are included.
 pub fn get(store: &Store, id: &str) -> Result<Option<Asset>> {
-    Ok(store
-        .connect()?
-        .query_row("SELECT * FROM assets WHERE id=?1", [id], row)
+    get_in(&store.connect()?, id)
+}
+pub fn get_in(db: &rusqlite::Connection, id: &str) -> Result<Option<Asset>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM assets a WHERE a.id=?1 AND a.deleted_at IS NULL"),
+            [id],
+            row,
+        )
         .optional()?)
 }
+/// Lists assets that are not archived.
 pub fn list(store: &Store, q: &str, kind: Option<&str>, page: u32, page_size: u32) -> Result<Page> {
+    list_scoped(store, q, kind, false, page, page_size)
+}
+/// Lists either the archived assets or all the others.
+pub fn list_scoped(
+    store: &Store,
+    q: &str,
+    kind: Option<&str>,
+    archived: bool,
+    page: u32,
+    page_size: u32,
+) -> Result<Page> {
     let mut db = store.connect()?;
     let tx = db.transaction()?;
     let (all, generation) = {
-        let mut stmt=tx.prepare("SELECT a.* FROM assets a LEFT JOIN annotations n ON n.asset_id=a.id AND n.revision=a.revision WHERE (?1='' OR instr(lower(a.name || ' ' || coalesce(n.description,'') || ' ' || coalesce(n.tags,'')),lower(?1))>0) AND (?2 IS NULL OR a.asset_type=?2) ORDER BY a.relative_path COLLATE NOCASE,a.id")?;
+        let mut stmt = tx.prepare(&format!("SELECT {COLUMNS} FROM assets a LEFT JOIN annotations n ON n.asset_id=a.id AND n.revision=a.revision WHERE a.deleted_at IS NULL AND (a.archived_at IS NOT NULL)=?3 AND (?1='' OR instr(lower(a.name || ' ' || coalesce(n.description,'') || ' ' || coalesce(n.tags,'')),lower(?1))>0) AND (?2 IS NULL OR a.asset_type=?2) ORDER BY a.relative_path COLLATE NOCASE,a.id"))?;
         let all = stmt
-            .query_map(params![q, kind], row)?
+            .query_map(params![q, kind, archived], row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let generation =
             tx.query_row("SELECT generation FROM library", [], |r| r.get::<_, i64>(0))? as u64;
@@ -89,6 +118,47 @@ pub fn list(store: &Store, q: &str, kind: Option<&str>, page: u32, page_size: u3
         total_items,
         generation,
     })
+}
+#[derive(Serialize)]
+pub struct Match {
+    pub id: String,
+    pub name: String,
+    pub archived: bool,
+}
+#[derive(Serialize)]
+pub struct RevisionMatches {
+    pub revision: String,
+    pub assets: Vec<Match>,
+}
+/// Finds assets whose primary file is present and has one of the given SHA-256 revisions.
+/// Results follow the request order; repeated and unmatched revisions are left out.
+pub fn lookup(store: &Store, revisions: &[String]) -> Result<Vec<RevisionMatches>> {
+    let mut db = store.connect()?;
+    let tx = db.transaction()?;
+    let mut statement = tx.prepare("SELECT id,name,archived_at IS NOT NULL FROM assets WHERE revision=?1 AND available=1 AND deleted_at IS NULL ORDER BY id")?;
+    let mut seen = std::collections::HashSet::new();
+    let mut matches = Vec::new();
+    for revision in revisions {
+        if !seen.insert(revision) {
+            continue;
+        }
+        let assets = statement
+            .query_map([revision], |r| {
+                Ok(Match {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    archived: r.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if !assets.is_empty() {
+            matches.push(RevisionMatches {
+                revision: revision.clone(),
+                assets,
+            });
+        }
+    }
+    Ok(matches)
 }
 #[derive(Debug)]
 pub enum HashError {
@@ -238,7 +308,7 @@ fn scan_with_limits(
     tx.execute("UPDATE assets SET available=0", [])?;
     for (relative, name, kind, extension, size, revision) in found {
         let timestamp = now();
-        tx.execute("INSERT INTO assets VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8) ON CONFLICT(relative_path) DO UPDATE SET size_bytes=excluded.size_bytes,revision=excluded.revision,available=1,updated_at=CASE WHEN assets.revision<>excluded.revision OR assets.available=0 THEN excluded.updated_at ELSE assets.updated_at END",params![uuid::Uuid::new_v4().to_string(),relative,name,kind,extension,size as i64,revision,timestamp])?;
+        tx.execute("INSERT INTO assets(id,relative_path,name,asset_type,extension,size_bytes,revision,available,discovered_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8) ON CONFLICT(relative_path) DO UPDATE SET size_bytes=excluded.size_bytes,revision=excluded.revision,available=assets.delete_requested_at IS NULL,updated_at=CASE WHEN assets.revision<>excluded.revision OR assets.available=0 THEN excluded.updated_at ELSE assets.updated_at END",params![uuid::Uuid::new_v4().to_string(),relative,name,kind,extension,size as i64,revision,timestamp])?;
     }
     tx.execute("UPDATE library SET generation=generation+1", [])?;
     let generation =

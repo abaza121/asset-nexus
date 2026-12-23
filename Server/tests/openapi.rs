@@ -25,7 +25,17 @@ async fn checked_schema_is_authenticated_and_covers_literal_router_paths() {
                 operation["responses"]["default"]["content"]["application/json"]["schema"]["$ref"],
                 "#/components/schemas/Error"
             );
-            if method == "post" || method == "patch" {
+            // The lookup is a read that takes its revisions in a body; every mutation is keyed.
+            if operation["summary"] == "POST /api/v1/assets/lookup" {
+                assert_eq!(operation["x-roles"], serde_json::json!(["admin"]));
+                assert!(
+                    operation["parameters"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty)
+                );
+                continue;
+            }
+            if method == "post" || method == "patch" || method == "delete" {
                 assert!(
                     operation["parameters"]
                         .as_array()

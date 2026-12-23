@@ -135,8 +135,11 @@ pub async fn create(
     expire_at(&app.store.connect()?, now_ms)?;
     let result = receipts::run(&app.store, &actor.id, &route, &key, &payload, |tx| {
         let asset = library::get(&app.store, &id)?
-            .filter(|asset| asset.available)
+            .filter(|asset| asset.available || asset.archived_at.is_some())
             .ok_or_else(ApiError::not_found)?;
+        if asset.archived_at.is_some() {
+            return Err(ApiError::archived());
+        }
         if asset.revision != input.asset_revision {
             return Err(ApiError::conflict());
         }
@@ -489,6 +492,8 @@ pub async fn worker_info(
 ) -> ApiResult<Json<Value>> {
     auth::require(&actor, &["capture-worker", "capture-page"])?;
     let (record, asset) = assigned_with_asset(&app, &id, &actor)?;
+    let mut asset = asset;
+    crate::thumbnails::attach(&app, &app.store.connect()?, &mut asset)?;
     Ok(Json(json!({"job": record, "asset": asset})))
 }
 

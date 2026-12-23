@@ -14,11 +14,13 @@ Plan and shared contracts (K1-K3): [plan.md](plan.md). Tick a box only with evid
 ## Lane A: Server and Admin
 
 ### A1 Archive, duplicate lookup and paged catalog (server)
-- [ ] K1 works as specified, including an interrupted delete recovered after restart, and refusal to delete scanned files or paths outside `uploads/`.
-- [ ] The migration is additive and is tested on a populated schema-10 database; assets, annotations and history survive.
-- [ ] K2 works, with limits and role checks tested.
-- [ ] K3 works: a library larger than one page returns every available asset exactly once across pages, and each page is under 5 MiB.
-- [ ] `openapi.json`, generated types and the Admin client schema match the server. Server and Admin gates pass.
+- [x] K1 works as specified, including an interrupted delete recovered after restart, and refusal to delete scanned files or paths outside `uploads/`.
+- [x] The migration is additive and is tested on a populated schema-10 database; assets, annotations and history survive.
+- [x] K2 works, with limits and role checks tested.
+- [x] K3 works: a library larger than one page returns every available asset exactly once across pages, and each page is under 5 MiB.
+- [x] `openapi.json`, generated types and the Admin client schema match the server. Server and Admin gates pass.
+
+A1 evidence (2026-12-23, logs in `TestResults/bulk-release/a1/`): fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed (lifecycle and migration tests in `Server/tests/lifecycle.rs` and `migration.rs`, paging in `provider.rs` and `tests/provider.rs`). Admin typecheck, lint and build exit 0; unit 15, agent contract 1, capture 8 and e2e 46 passed. `npm test` needs a built server and `Admin/dist`, so build both first on a clean checkout.
 
 ### A2 Bulk add from folder (dashboard)
 - [ ] **Add folder** reads a chosen folder with subfolders and shows a review table before any upload.
