@@ -72,7 +72,7 @@ async function addOldBeigeCapture(asset: AssetItem) {
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'isometric.png'), bytes);
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(join(service.state, 'catalog.sqlite3'));
+  const db = new DatabaseSync(join(service.state, 'catalog.sqlite3'), { timeout: 5000 });
   const admin = db.prepare("SELECT id FROM tokens WHERE role = 'admin' LIMIT 1").get() as { id: string };
   const manifest = {
     assetId: asset.id,

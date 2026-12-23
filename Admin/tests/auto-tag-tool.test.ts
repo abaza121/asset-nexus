@@ -530,7 +530,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     const oldAsset = all.find(asset => asset.name === 'auto-old.obj')!;
     const oldCaptureId = await prepareCapture(oldAsset);
     const { DatabaseSync } = await import('node:sqlite');
-    const db = new DatabaseSync(join(service.state, 'catalog.sqlite3'));
+    const db = new DatabaseSync(join(service.state, 'catalog.sqlite3'), { timeout: 5000 });
     const row = db.prepare('SELECT manifest FROM captures WHERE id = ?').get(oldCaptureId) as { manifest: string };
     const manifest = JSON.parse(row.manifest) as { rendererVersion: string };
     manifest.rendererVersion = 'three-187';
