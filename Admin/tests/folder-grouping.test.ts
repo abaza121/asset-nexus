@@ -324,3 +324,179 @@ describe('skipped files', () => {
     expect(formatSize(2 * MiB)).toBe('2.0 MiB');
   });
 });
+
+
+describe('step 1 folder suggestions for a sole model', () => {
+  it('suggests the exact Aegis texture role list beside one FBX and leaves preview.png alone', async () => {
+    const plan = await buildFolderPlan([
+      entry('Aegis-Rail-Artillery.fbx', 'fbx'),
+      entry('texture_0_base_color.png', 'base'),
+      entry('texture_0_metallic.png', 'metal'),
+      entry('texture_0_normal.png', 'normal'),
+      entry('texture_0_roughness.png', 'rough'),
+      entry('preview.png', 'preview'),
+    ]);
+    const group = modelGroup(plan, 'Aegis-Rail-Artillery.fbx');
+    expect(group.blocked).toBe(false);
+    expect(group.companions.map(companion => companion.path)).toEqual([
+      'texture_0_base_color.png',
+      'texture_0_metallic.png',
+      'texture_0_normal.png',
+      'texture_0_roughness.png',
+    ]);
+    for (const companion of group.companions) {
+      expect(companion.source).toBe('suggested');
+      expect(companion.reason).toMatch(/Role word/);
+    }
+    expect(group.companions.find(c => c.path === 'texture_0_base_color.png')?.reason).toMatch(/base color/i);
+    expect(group.companions.find(c => c.path === 'texture_0_metallic.png')?.reason).toMatch(/metallic/i);
+    expect(group.companions.find(c => c.path === 'texture_0_normal.png')?.reason).toMatch(/normal/i);
+    expect(group.companions.find(c => c.path === 'texture_0_roughness.png')?.reason).toMatch(/roughness/i);
+    expect(leftoverAssetGroups(plan, plan.modelGroups).map(item => item.path)).toEqual(['preview.png']);
+  });
+
+  it('recognises role spellings and separators and rejects names without a whole role word', async () => {
+    const plan = await buildFolderPlan([
+      entry('model.blend', 'blend'),
+      entry('BaseColor.png', 'base-color-camel'),
+      entry('base-color.png', 'base-color-dash'),
+      entry('basecolor.png', 'basecolor'),
+      entry('my_albedo_v2.png', 'albedo'),
+      entry('diffuse.png', 'diffuse'),
+      entry('AO.png', 'ao'),
+      entry('occlusion.png', 'occlusion'),
+      entry('smooth.png', 'no-smoothness'),
+      entry('smoothness.png', 'smoothness'),
+      entry('gloss.png', 'gloss'),
+      entry('specular.png', 'specular'),
+      entry('heightmap.png', 'no-height-due-map'),
+      entry('height.png', 'height'),
+      entry('displacement.png', 'displacement'),
+      entry('opacity.png', 'opacity'),
+      entry('alpha.png', 'alpha'),
+      entry('emission.png', 'emission'),
+      entry('emissive.png', 'emissive'),
+      entry('metalness.png', 'metalness'),
+      entry('preview.png', 'preview'),
+      entry('abnormal.png', 'abnormal'),
+      entry('texture_0.png', 'numbered'),
+      entry('metal.png', 'metal'),
+      entry('color.png', 'color'),
+    ]);
+    const group = modelGroup(plan, 'model.blend');
+    const paths = group.companions.map(companion => companion.path);
+    expect(paths).toEqual([
+      'alpha.png',
+      'AO.png',
+      'base-color.png',
+      'BaseColor.png',
+      'basecolor.png',
+      'diffuse.png',
+      'displacement.png',
+      'emission.png',
+      'emissive.png',
+      'gloss.png',
+      'height.png',
+      'metalness.png',
+      'my_albedo_v2.png',
+      'occlusion.png',
+      'opacity.png',
+      'smoothness.png',
+      'specular.png',
+    ]);
+    for (const ignored of ['preview.png', 'abnormal.png', 'texture_0.png', 'metal.png', 'color.png', 'smooth.png', 'heightmap.png']) {
+      expect(paths).not.toContain(ignored);
+    }
+    expect(group.companions.find(c => c.path === 'BaseColor.png')?.reason).toMatch(/base color/i);
+    expect(group.companions.find(c => c.path === 'base-color.png')?.reason).toMatch(/base color/i);
+    expect(group.companions.find(c => c.path === 'basecolor.png')?.reason).toMatch(/base color/i);
+    expect(group.companions.find(c => c.path === 'AO.png')?.reason).toMatch(/\bao\b/i);
+    expect(leftoverAssetGroups(plan, plan.modelGroups).map(item => item.path)).toEqual([
+      'abnormal.png', 'color.png', 'heightmap.png', 'metal.png', 'preview.png', 'smooth.png', 'texture_0.png',
+    ]);
+  });
+
+  it('suggests images in textures, texture, tex, maps, materials and model.fbm folders with reasons', async () => {
+    const plan = await buildFolderPlan([
+      entry('props/chair.fbx', 'fbx'),
+      entry('props/textures/a.png', 'a'),
+      entry('props/texture/b.png', 'b'),
+      entry('props/tex/c.png', 'c'),
+      entry('props/maps/d.png', 'd'),
+      entry('props/materials/e.png', 'e'),
+      entry('props/chair.fbm/f.png', 'f'),
+      entry('props/CHAIR.FBM/g.png', 'g'),
+      entry('props/other/preview.png', 'h'),
+    ]);
+    const group = modelGroup(plan, 'props/chair.fbx');
+    const paths = group.companions.map(companion => companion.path);
+    expect(paths).toEqual([
+      'chair.fbm/f.png',
+      'CHAIR.FBM/g.png',
+      'maps/d.png',
+      'materials/e.png',
+      'tex/c.png',
+      'texture/b.png',
+      'textures/a.png',
+    ]);
+    expect(group.companions.find(c => c.path === 'textures/a.png')?.reason).toMatch(/"textures"/);
+    expect(group.companions.find(c => c.path === 'maps/d.png')?.reason).toMatch(/"maps"/);
+    expect(group.companions.find(c => c.path === 'chair.fbm/f.png')?.reason).toMatch(/chair\.fbm/i);
+    expect(leftoverAssetGroups(plan, plan.modelGroups).map(item => item.path)).toEqual(['props/other/preview.png']);
+  });
+
+  it('does not apply sole-model role or named-folder rules to OBJ or to folders with two models', async () => {
+    const objPlan = await buildFolderPlan([
+      entry('only.obj', 'v 0 0 0\n'),
+      entry('normal.png', 'normal'),
+      entry('textures/x.png', 'x'),
+    ]);
+    expect(modelGroup(objPlan, 'only.obj').companions).toEqual([]);
+    expect(leftoverAssetGroups(objPlan, objPlan.modelGroups).map(item => item.path)).toEqual(['normal.png', 'textures/x.png']);
+
+    const sharedPlan = await buildFolderPlan([
+      entry('two/a.fbx', 'a'),
+      entry('two/b.fbx', 'b'),
+      entry('two/maps/x.png', 'x'),
+      entry('two/normal.png', 'normal'),
+    ]);
+    expect(modelGroup(sharedPlan, 'two/a.fbx').companions).toEqual([]);
+    expect(modelGroup(sharedPlan, 'two/b.fbx').companions).toEqual([]);
+  });
+
+  it('keeps images referenced by an OBJ out of FBX suggestions', async () => {
+    const plan = await buildFolderPlan([
+      entry('chair.obj', 'mtllib chair.mtl\n'),
+      entry('chair.mtl', 'map_Kd chair_normal.png\n'),
+      entry('chair.fbx', 'fbx'),
+      entry('chair_normal.png', 'normal'),
+    ]);
+    const obj = modelGroup(plan, 'chair.obj');
+    expect(obj.companions.map(c => c.path)).toEqual(['chair.mtl', 'chair_normal.png']);
+    const fbx = modelGroup(plan, 'chair.fbx');
+    expect(fbx.companions).toEqual([]);
+    expect(fbx.notes.some(note => /chair_normal\.png/.test(note) && /referenced by chair\.obj/i.test(note))).toBe(true);
+  });
+
+  it('notes when an FBX or blend group has no textures but unassigned images exist in its folder tree', async () => {
+    const plan = await buildFolderPlan([
+      entry('empty/chair.fbx', 'fbx'),
+      entry('empty/preview.png', 'preview'),
+      entry('empty/misc/other.png', 'other'),
+      entry('assigned/table.fbx', 'fbx'),
+      entry('assigned/normal.png', 'normal'),
+      entry('alone/bare.blend', 'blend'),
+      entry('shared/a.fbx', 'a'),
+      entry('shared/b.fbx', 'b'),
+      entry('shared/loose.png', 'loose'),
+    ]);
+    const emptyChair = modelGroup(plan, 'empty/chair.fbx');
+    expect(emptyChair.companions).toEqual([]);
+    expect(emptyChair.notes.some(note => /no textures/i.test(note) && /2 unassigned images?/i.test(note) && /preview\.png/.test(note) && /misc\/other\.png/.test(note))).toBe(true);
+    expect(modelGroup(plan, 'assigned/table.fbx').notes.some(note => /unassigned images/i.test(note))).toBe(false);
+    expect(modelGroup(plan, 'alone/bare.blend').notes).toEqual([]);
+    for (const path of ['shared/a.fbx', 'shared/b.fbx']) {
+      expect(modelGroup(plan, path).notes.some(note => /no textures/i.test(note) && /unassigned image/i.test(note) && /loose\.png/.test(note))).toBe(true);
+    }
+  });
+});

@@ -46,7 +46,8 @@ function defaultSleep(ms: number, signal: AbortSignal | undefined): Promise<void
 
 function retryable(error: unknown): boolean {
   const status = (error as { status?: unknown }).status;
-  return status === 503 || status === 0;
+  const code = (error as { code?: unknown }).code;
+  return status === 503 || status === 0 || (status === 409 && code === 'IN_PROGRESS');
 }
 
 function errorMessage(error: unknown): string {

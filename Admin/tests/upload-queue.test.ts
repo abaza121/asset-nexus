@@ -110,6 +110,56 @@ describe('runUploadQueue', () => {
     expect(invalid.get('b')).toMatchObject({ status: 'failed', error: 'Unsupported companion file type.' });
   });
 
+  it('retries 409 IN_PROGRESS with the same key and the growing delay, but not other 409 codes', async () => {
+    const delays: number[] = [];
+    const keys: string[] = [];
+    let calls = 0;
+    const states = await runUploadQueue([item('a')], {
+      baseDelayMs: 100,
+      maxDelayMs: 1000,
+      sleep: async delay => { delays.push(delay); },
+      upload: async current => {
+        keys.push(current.key);
+        calls++;
+        if (calls < 3) throw new ApiError(409, 'IN_PROGRESS', 'The original outcome is pending reconciliation.');
+        return asset(current.id);
+      },
+    });
+    expect(delays).toEqual([100, 200]);
+    expect(keys).toEqual(['key-a', 'key-a', 'key-a']);
+    expect(states.get('a')).toMatchObject({ status: 'done', attempts: 3 });
+
+    const conflictDelays: number[] = [];
+    let conflictCalls = 0;
+    const conflictKeys: string[] = [];
+    const conflict = await runUploadQueue([item('b')], {
+      baseDelayMs: 100,
+      sleep: async delay => { conflictDelays.push(delay); },
+      upload: async current => {
+        conflictCalls++;
+        conflictKeys.push(current.key);
+        throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key belongs to a different request.');
+      },
+    });
+    expect(conflictCalls).toBe(1);
+    expect(conflictDelays).toEqual([]);
+    expect(conflictKeys).toEqual(['key-b']);
+    expect(conflict.get('b')).toMatchObject({ status: 'failed', attempts: 1, error: 'Idempotency key belongs to a different request.' });
+
+    for (const code of ['NOT_ARCHIVED', 'NOT_DELETABLE', 'REVISION_CONFLICT']) {
+      let codeCalls = 0;
+      const failed = await runUploadQueue([item('c')], {
+        sleep: noSleep,
+        upload: async () => {
+          codeCalls++;
+          throw new ApiError(409, code, code + ' failure.');
+        },
+      });
+      expect(codeCalls, code).toBe(1);
+      expect(failed.get('c')?.status, code).toBe('failed');
+    }
+  });
+
   it('gives up after the attempt limit and marks only the failure', async () => {
     const delays: number[] = [];
     const states = await runUploadQueue([item('a'), item('b')], {

@@ -391,6 +391,54 @@ test('keeps the review table bounded for a 2000-file folder', async ({ page }) =
   expect(await dialog.locator('tbody tr').count()).toBe(25);
 });
 
+test('suggests role-named textures beside an Aegis FBX, needs confirmation and keeps preview.png separate', async ({ page, request }) => {
+  const textureFiles: Record<string, Buffer> = {
+    'Aegis-Rail-Artillery.fbx': Buffer.from('aegis fbx bytes'),
+    'texture_0_base_color.png': Buffer.from('base color bytes'),
+    'texture_0_metallic.png': Buffer.from('metallic bytes'),
+    'texture_0_normal.png': Buffer.from('normal bytes'),
+    'texture_0_roughness.png': Buffer.from('roughness bytes'),
+    'preview.png': Buffer.from('preview image bytes'),
+  };
+  const folder = await makeFolder('aegis', textureFiles);
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  const modelRow = dialog.getByRole('row', { name: /^Include Aegis-Rail-Artillery\.fbx\b/ });
+  await expect(modelRow).toContainText('5 files');
+  await expect(modelRow).toContainText('texture_0_base_color.png');
+  await expect(modelRow).toContainText('texture_0_metallic.png');
+  await expect(modelRow).toContainText('texture_0_normal.png');
+  await expect(modelRow).toContainText('texture_0_roughness.png');
+  await expect(modelRow).toContainText('Suggested: Role word "base color"');
+  await expect(modelRow).toContainText('Suggested: Role word "metallic"');
+  await expect(modelRow.locator('.companion-list')).not.toContainText('preview.png');
+  const previewRow = dialog.getByRole('row', { name: /^Include preview\.png\b/ });
+  await expect(previewRow).toContainText('IMAGE');
+  const upload = dialog.getByRole('button', { name: 'Upload 2 groups', exact: true });
+  await expect(upload).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Confirm all suggested textures', exact: true }).click();
+  await expect(upload).toBeEnabled();
+  await upload.click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 2 · Failed 0/ })).toBeVisible({ timeout: 15000 });
+  const added = await newAssets(request, known);
+  expect(added.map(asset => asset.name).sort()).toEqual(['Aegis-Rail-Artillery.fbx', 'preview.png']);
+  const model = added.find(asset => asset.name === 'Aegis-Rail-Artillery.fbx')!;
+  const companions = await (await request.get(service.origin + '/files/' + model.id + '/companions')).json() as { items: CompanionItem[] };
+  expect(companions.items.map(item => item.path)).toEqual([
+    'texture_0_base_color.png',
+    'texture_0_metallic.png',
+    'texture_0_normal.png',
+    'texture_0_roughness.png',
+  ]);
+  const preview = added.find(asset => asset.name === 'preview.png')!;
+  expect(preview.origin).toBe('upload');
+});
+
 test('warns before closing while uploads are running and supports the keyboard', async ({ page }) => {
   const folder = await makeFolder('keyboard', { 'slow.png': Buffer.from('slow upload bytes') });
   let started = false;
