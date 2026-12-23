@@ -5,16 +5,14 @@ import {CaptureAction} from '../../components/ui/capture-controls';
 import {Button} from '../../components/ui/button';
 import {CaptureEvidence} from '../review/ReviewPage';
 import {lifecycleErrorMessage} from './assetLifecycle';
-
-const jobs=new Map<string,string>();
+import {knownCaptureJobId,rememberCaptureJob} from './captureJobs';
 
 export function CaptureControls({api,asset}:{api:ApiClient;asset:Asset}){
- const jobKey=asset.id+':'+asset.revision;
- const [jobId,setJobId]=useState(jobs.get(jobKey)??'');
+ const [jobId,setJobId]=useState(knownCaptureJobId(asset)??'');
  const key=useRef<string|undefined>(undefined),cancelKey=useRef<string|undefined>(undefined);
  const cache=useQueryClient();
  const query=useQuery({queryKey:['capture',jobId],queryFn:({signal})=>api.capture(jobId,signal),enabled:!!jobId,refetchInterval:query=>query.state.data&&['queued','running'].includes(query.state.data.status)?1000:false});
- const create=useMutation({mutationFn:()=>{key.current??=crypto.randomUUID();return api.requestCapture(asset,key.current);},onSuccess:job=>{key.current=undefined;cancelKey.current=undefined;jobs.set(jobKey,job.id);cache.setQueryData(['capture',job.id],job);setJobId(job.id);},onError:error=>{if(error instanceof ApiError)key.current=undefined;}});
+ const create=useMutation({mutationFn:()=>{key.current??=crypto.randomUUID();return api.requestCapture(asset,key.current);},onSuccess:job=>{key.current=undefined;cancelKey.current=undefined;rememberCaptureJob(asset,job.id);cache.setQueryData(['capture',job.id],job);setJobId(job.id);},onError:error=>{if(error instanceof ApiError)key.current=undefined;}});
  const cancel=useMutation({mutationFn:()=>{cancelKey.current??=crypto.randomUUID();return api.cancelCapture(jobId,cancelKey.current);},onSuccess:job=>cache.setQueryData(['capture',job.id],job),onError:error=>{if(error instanceof ApiError)cancelKey.current=undefined;}});
  const active=!!query.data&&['queued','running'].includes(query.data.status);
  const blend=asset.extension.toLowerCase()==='blend';
