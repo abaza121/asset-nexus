@@ -17,6 +17,8 @@ export interface AutoTagStateEntry {
   captureId?: string;
   suggestionId?: string;
   validated?: ValidatedTagResult;
+  provider?: string;
+  requestedModel?: string;
   model?: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -25,6 +27,8 @@ export interface AutoTagStateEntry {
 export interface AutoTagState {
   version: 1;
   server: string;
+  provider?: string;
+  model?: string;
   entries: Record<string, AutoTagStateEntry>;
 }
 
@@ -48,8 +52,11 @@ export async function loadState(path: string, server: string): Promise<AutoTagSt
     if (parsed.server !== server) {
       throw new Error('State file belongs to ' + parsed.server + ', not ' + server + '. Use a matching state file or a different --state-file.');
     }
+    if ((parsed.provider !== undefined && typeof parsed.provider !== 'string') || (parsed.model !== undefined && typeof parsed.model !== 'string')) {
+      throw new Error('State file has invalid provider or model fields.');
+    }
     for (const [key, value] of Object.entries(parsed.entries)) {
-      if (!isRecord(value) || typeof value.assetId !== 'string' || typeof value.assetRevision !== 'string' || key !== value.assetId + ':' + value.assetRevision || !Number.isInteger(value.expectedVersion) || typeof value.captureKey !== 'string' || typeof value.suggestionKey !== 'string') {
+      if (!isRecord(value) || typeof value.assetId !== 'string' || typeof value.assetRevision !== 'string' || key !== value.assetId + ':' + value.assetRevision || !Number.isInteger(value.expectedVersion) || typeof value.captureKey !== 'string' || typeof value.suggestionKey !== 'string' || (value.provider !== undefined && typeof value.provider !== 'string') || (value.requestedModel !== undefined && typeof value.requestedModel !== 'string') || (value.model !== undefined && typeof value.model !== 'string')) {
         throw new Error('State file has an invalid entry for ' + key + '.');
       }
     }

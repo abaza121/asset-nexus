@@ -10,6 +10,7 @@ import { startWorker } from '../e2e/agent-fixture.ts';
 import { loadState, stateKey, type AutoTagState, type AutoTagStateEntry } from '../tools/auto-tag-state.ts';
 import { runAutoTag } from '../tools/auto-tag-core.ts';
 import { createAnthropicModel } from '../tools/anthropic-adapter.ts';
+import { createLmStudioModel } from '../tools/lmstudio-adapter.ts';
 import { AgentClient, waitForCapture } from '../../Server/examples/agent-client.ts';
 import type { ModelFailure, ModelImage, ModelOutcome, ModelSuccess, VisionModel } from '../tools/model.ts';
 
@@ -154,6 +155,15 @@ async function preloadStateMany(name: string, items: Array<{ asset: TestAsset; c
   return path;
 }
 
+async function freshAsset(name: string): Promise<TestAsset> {
+  const png = await readFile(join(service.root, 'picture.png'));
+  await writeFile(join(service.root, name + '.png'), png);
+  await rescan(service);
+  const found = (await adminAssets()).find(asset => asset.name === name + '.png');
+  if (!found) throw new Error('Fresh test asset was not indexed: ' + name);
+  return found;
+}
+
 function success(overrides: Partial<ModelSuccess> = {}): ModelSuccess {
   return {
     ok: true,
@@ -203,13 +213,14 @@ async function runCore(
   assetIds: string[],
   stateFile: string,
   createModel: (model: string) => VisionModel | Promise<VisionModel>,
-  options: { dryRun?: boolean; consentSendImages?: boolean; capturePollMs?: number; captureMaxPolls?: number; model?: string; destination?: string; pause?: (ms: number) => Promise<void> } = {},
+  options: { dryRun?: boolean; consentSendImages?: boolean; capturePollMs?: number; captureMaxPolls?: number; model?: string; destination?: string; pause?: (ms: number) => Promise<void>; provider?: 'lmstudio' | 'anthropic' } = {},
 ) {
   const token = allocToken().token;
   const lines: string[] = [];
   const result = await runAutoTag({
     server: service.origin,
     token,
+    provider: options.provider ?? 'anthropic',
     assetIds,
     stateFile,
     model: options.model,
@@ -249,6 +260,80 @@ async function startMockAnthropic(handler: () => { status?: number; headers?: Re
   await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
   const address = server.address() as { port: number };
   return { url: 'http://127.0.0.1:' + address.port, requests, close: () => new Promise<void>(resolveClose => server.close(() => resolveClose())) };
+}
+
+interface LmRequest {
+  method: string;
+  path: string;
+  headers: http.IncomingHttpHeaders;
+  bodyText: string;
+  body: Record<string, unknown>;
+}
+
+async function startMockLmStudio(handler: (request: LmRequest, index: number, response: http.ServerResponse) => { status?: number; headers?: Record<string, string>; body?: unknown; destroy?: boolean } | void) {
+  const requests: LmRequest[] = [];
+  const sockets = new Set<import('node:net').Socket>();
+  const server = http.createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', chunk => chunks.push(Buffer.from(chunk)));
+    request.on('end', () => {
+      const bodyText = Buffer.concat(chunks).toString('utf8');
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(bodyText) as Record<string, unknown>;
+      } catch {
+        /* keep empty */
+      }
+      const recorded: LmRequest = { method: request.method ?? '', path: request.url ?? '', headers: request.headers, bodyText, body };
+      requests.push(recorded);
+      const result = handler(recorded, requests.length - 1, response);
+      if (!result) return;
+      if (result.destroy) {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.write('{"choices":[');
+        response.socket?.destroy();
+        return;
+      }
+      response.writeHead(result.status ?? 200, { 'content-type': 'application/json', ...(result.headers ?? {}) });
+      response.end(JSON.stringify(result.body ?? {}));
+    });
+  });
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+  const address = server.address() as { port: number };
+  return {
+    url: 'http://127.0.0.1:' + address.port,
+    requests,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>(resolveClose => server.close(() => resolveClose()));
+    },
+  };
+}
+
+function lmModels(models: Array<{ key: string; vision?: boolean; type?: string }>) {
+  return { models: models.map(model => ({ type: model.type ?? 'llm', key: model.key, capabilities: { vision: model.vision ?? true }, loaded_instances: [{ id: model.key }] })) };
+}
+
+function lmCompletion(content: string, model = 'qwen/qwen3-vl-4b', finishReason = 'stop', extra: Record<string, unknown> = {}) {
+  return {
+    id: 'chatcmpl-test',
+    object: 'chat.completion',
+    model,
+    choices: [{ index: 0, finish_reason: finishReason, message: { role: 'assistant', content, ...extra } }],
+    usage: { prompt_tokens: 11, completion_tokens: 7 },
+  };
+}
+
+async function closedPort(): Promise<string> {
+  const probe = http.createServer();
+  await new Promise<void>(resolveListen => probe.listen(0, '127.0.0.1', resolveListen));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>(resolveClose => probe.close(() => resolveClose()));
+  return 'http://127.0.0.1:' + port;
 }
 
 function anthropicMessage(text: string) {
@@ -380,7 +465,11 @@ describe('auto-tag tool with a fake model and the real server', () => {
     expect(stateText).not.toMatch(/[A-Za-z0-9+/]{200,}/);
     const state = JSON.parse(stateText) as AutoTagState;
     expect(state.server).toBe(service.origin);
+    expect(state.provider).toBe('anthropic');
+    expect(state.model).toBe('claude-opus-5-6');
     const entry = state.entries[stateKey(asset.id, asset.revision)];
+    expect(entry.provider).toBe('anthropic');
+    expect(entry.requestedModel).toBe('claude-opus-5-6');
     expect(entry.validated).toEqual({ tags: ['Crate', 'Wood', 'brown'], description: 'A brown wooden crate.', confidence: 0.75 });
     expect(entry.model).toBe('claude-fallback-2');
     expect(entry.captureId).toBeTruthy();
@@ -388,7 +477,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     const pending = await pendingSuggestions(asset.id);
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({
-      model: 'claude-fallback-2',
+      model: 'anthropic:claude-fallback-2',
       tags: ['Crate', 'Wood', 'brown'],
       description: 'A brown wooden crate.',
       confidence: 0.75,
@@ -406,7 +495,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
       const descriptionBox = page.getByRole('textbox', { name: 'Final reviewed description' });
       await descriptionBox.waitFor({ state: 'visible' });
       expect(await descriptionBox.inputValue()).toContain('A brown wooden crate.');
-      await page.getByText('claude-fallback-2', { exact: true }).first().waitFor({ state: 'visible' });
+      await page.getByText('anthropic:claude-fallback-2', { exact: true }).first().waitFor({ state: 'visible' });
       const outputDir = resolve('../TestResults/bulk-release/a5');
       await mkdir(outputDir, { recursive: true });
       await page.screenshot({ path: join(outputDir, 'auto-tag-review.png'), fullPage: true });
@@ -430,6 +519,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
       const dry = await runAutoTag({
         server: isolated.origin,
         token: isolated.tokens.agent,
+        provider: 'anthropic',
         assetIds: [picture.id],
         stateFile: statePath,
         dryRun: true,
@@ -447,6 +537,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
       const refused = await runAutoTag({
         server: isolated.origin,
         token: isolated.tokens.agent,
+        provider: 'anthropic',
         assetIds: [picture.id],
         stateFile: statePath,
         dryRun: false,
@@ -561,7 +652,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     expect(result).toMatchObject({ exitCode: 0, submitted: 1, skipped: 0, failed: 0, inputTokens: 120, outputTokens: 14 });
     const pending = await pendingSuggestions(asset.id);
     expect(pending).toHaveLength(1);
-    expect(pending[0].model).toBe('claude-retry-model');
+    expect(pending[0].model).toBe('anthropic:claude-retry-model');
 
     const twicePath = await preloadState('schema-twice', assets.get('auto-b.png')!, captureIds.get('auto-b.png')!);
     const twice = fakeModel(failure('schema_enforcement_failed', { reason: 'Schema failed twice.', retryableSchema: true }));
@@ -654,6 +745,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
       const result = await runAutoTag({
         server: isolated.origin,
         token: isolated.tokens.agent,
+        provider: 'anthropic',
         assetIds: [picture.id],
         stateFile: statePath,
         consentSendImages: true,
@@ -790,13 +882,13 @@ describe('auto-tag tool with a fake model and the real server', () => {
       model: 'saved-model',
     });
     const fake = fakeModel(success());
-    const resumed = await runCore([asset.id], statePath, fake.createModel);
+    const resumed = await runCore([asset.id], statePath, fake.createModel, { model: 'saved-model' });
     expect(fake.factories).toBe(0);
     expect(fake.calls).toBe(0);
     expect(resumed.result).toMatchObject({ exitCode: 0, submitted: 1, skipped: 0, failed: 0, inputTokens: 0, outputTokens: 0 });
     const pending = await pendingSuggestions(asset.id);
     expect(pending).toHaveLength(1);
-    expect(pending[0]).toMatchObject({ tags: ['saved', 'crate'], description: 'Saved crate description.', model: 'saved-model' });
+    expect(pending[0]).toMatchObject({ tags: ['saved', 'crate'], description: 'Saved crate description.', model: 'anthropic:saved-model' });
     const state = await loadState(statePath, service.origin);
     const entry = state.entries[stateKey(asset.id, asset.revision)];
     expect(entry.suggestionId).toBe(pending[0].id);
@@ -934,10 +1026,13 @@ describe('auto-tag CLI', () => {
     try {
       const help = await runCli(['--help'], {});
       expect(help.code).toBe(0);
-      for (const option of ['--server', '--token-file', '--limit', '--asset', '--model', '--state-file', '--dry-run', '--consent-send-images', '--help']) {
+      for (const option of ['--server', '--token-file', '--provider', '--model-server', '--limit', '--asset', '--model', '--state-file', '--dry-run', '--consent-send-images', '--help']) {
         expect(help.stdout).toContain(option);
       }
       expect(help.stdout).toContain('.auto-tag/state.json');
+      expect(help.stdout).toContain('LM Studio');
+      expect(help.stdout).toContain('qwen/qwen3-vl-4b');
+      expect(help.stdout).toContain('LM_API_TOKEN');
       expect(await readFile(resolve('.gitignore'), 'utf8')).toContain('/.auto-tag/');
       const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
       const picture = all.find(asset => asset.name === 'picture.png')!;
@@ -955,17 +1050,27 @@ describe('auto-tag CLI', () => {
       const dry = await runCli(['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--dry-run'], cleanEnv);
       expect(dry.code).toBe(0);
       expect(dry.stdout).toContain('Dry run');
-      expect(dry.stdout).toContain('Anthropic API');
-      expect(dry.stdout).toContain('Destination: https://api.anthropic.com');
+      expect(dry.stdout).toContain('Provider: LM Studio');
+      expect(dry.stdout).toContain('Model: qwen/qwen3-vl-4b');
+      expect(dry.stdout).toContain('Destination: http://127.0.0.1:1234');
+      expect(dry.stdout).toContain('no cloud service from this tool');
+      expect(dry.stdout).not.toContain('Anthropic API');
+      expect(dry.stdout).not.toContain('30-day data retention');
       await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
 
-      const noConsent = await runCli(['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath], cleanEnv);
+      const dryAnthropic = await runCli(['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--dry-run', '--provider', 'anthropic'], cleanEnv);
+      expect(dryAnthropic.code).toBe(0);
+      expect(dryAnthropic.stdout).toContain('Anthropic API');
+      expect(dryAnthropic.stdout).toContain('Destination: https://api.anthropic.com');
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+      const noConsent = await runCli(['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--provider', 'anthropic'], cleanEnv);
       expect(noConsent.code).not.toBe(0);
       expect(noConsent.stdout).toContain('--consent-send-images');
       await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
 
       const noCredentials = await runCli(
-        ['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--consent-send-images'],
+        ['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--provider', 'anthropic', '--consent-send-images'],
         cleanEnv,
       );
       expect(noCredentials.code).not.toBe(0);
@@ -992,7 +1097,7 @@ describe('auto-tag CLI', () => {
       const configDir = join(service.directory, 'cli-empty-config');
       await mkdir(configDir, { recursive: true });
       const result = await runCli(
-        ['--server', service.origin, '--token-file', token.file, '--asset', asset.id, '--state-file', statePath, '--consent-send-images', '--limit', '1', '--model', 'claude-custom-cli'],
+        ['--server', service.origin, '--token-file', token.file, '--asset', asset.id, '--state-file', statePath, '--provider', 'anthropic', '--consent-send-images', '--limit', '1', '--model', 'claude-custom-cli'],
         {
           ANTHROPIC_API_KEY: DUMMY_SECRET,
           ANTHROPIC_AUTH_TOKEN: undefined,
@@ -1027,3 +1132,434 @@ describe('auto-tag CLI', () => {
     }
   }, 120000);
 });
+
+
+describe('LM Studio provider and local-model workflow', () => {
+  it('uses LM Studio by default without consent, records provider/model in state and suggestion, emits per-asset tags/time, and reruns safely', async () => {
+    const previousToken = process.env.LM_API_TOKEN;
+    process.env.LM_API_TOKEN = 'lm-dummy-secret-never-log';
+    const asset = await freshAsset('lm-default');
+    const captureId = await prepareCapture(asset);
+    const statePath = await preloadState('lm-default-state', asset, captureId);
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.method === 'GET' && recorded.path === '/api/v1/models') {
+        return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }, { key: 'other/vision', vision: true }]) };
+      }
+      if (recorded.method === 'POST' && recorded.path === '/v1/chat/completions') {
+        return {
+          body: lmCompletion(
+            JSON.stringify({ tags: ['local', 'crate'], description: 'A local crate.', confidence: 0.66 }),
+            'qwen/qwen3-vl-4b',
+            'stop',
+            { reasoning_content: 'HIDDEN_REASONING_DO_NOT_USE' },
+          ),
+        };
+      }
+      return { status: 404, body: { error: { message: 'not found' } } };
+    });
+    try {
+      const first = await runCore([asset.id], statePath, model => createLmStudioModel({ baseURL: mock.url, model }), { provider: 'lmstudio', consentSendImages: false, destination: mock.url });
+      expect(first.result).toMatchObject({ exitCode: 0, submitted: 1, skipped: 0, failed: 0, inputTokens: 11, outputTokens: 7 });
+      for (const phrase of ['Provider: LM Studio', 'Model: qwen/qwen3-vl-4b', 'Destination: ' + mock.url, 'on this computer and to no cloud service from this tool', 'Submitted: 1', 'Failed: 0']) {
+        expect(first.output, phrase).toContain(phrase);
+      }
+      expect(first.output).toMatch(/Suggested tags for lm-default\.png in \d+\.\ds: local, crate/);
+      expect(first.output).not.toContain('HIDDEN_REASONING');
+      expect(first.output).not.toContain('lm-dummy-secret-never-log');
+      expect(first.output).not.toContain(first.token);
+      expect(first.output).not.toContain('Anthropic');
+      const pending = await pendingSuggestions(asset.id);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({ model: 'lmstudio:qwen/qwen3-vl-4b', tags: ['local', 'crate'], description: 'A local crate.', confidence: 0.66 });
+      const state = await loadState(statePath, service.origin);
+      expect(state).toMatchObject({ provider: 'lmstudio', model: 'qwen/qwen3-vl-4b' });
+      const entry = state.entries[stateKey(asset.id, asset.revision)];
+      expect(entry).toMatchObject({ provider: 'lmstudio', requestedModel: 'qwen/qwen3-vl-4b', model: 'qwen/qwen3-vl-4b', suggestionId: pending[0].id });
+      const stateText = await readFile(statePath, 'utf8');
+      expect(stateText).not.toContain('lm-dummy-secret-never-log');
+      expect(stateText).not.toContain(first.token);
+      expect(stateText).not.toContain('iVBORw0KGgo');
+      const chatRequests = mock.requests.filter(request => request.path === '/v1/chat/completions');
+      expect(chatRequests).toHaveLength(1);
+      expect(chatRequests[0].headers.authorization).toBe('Bearer lm-dummy-secret-never-log');
+      expect(chatRequests[0].body).toMatchObject({ model: 'qwen/qwen3-vl-4b', temperature: 0, max_tokens: 1024, stream: false });
+      const rerun = await runCore([asset.id], statePath, () => {
+        throw new Error('A rerun with the recorded suggestion must not construct a model.');
+      }, { provider: 'lmstudio', consentSendImages: false });
+      expect(rerun.result).toMatchObject({ exitCode: 0, submitted: 0, skipped: 1, failed: 0 });
+      expect(rerun.output).toMatch(/already records suggestion|pending suggestion/i);
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(1);
+      expect(await pendingSuggestions(asset.id)).toHaveLength(1);
+    } finally {
+      await mock.close();
+      if (previousToken === undefined) delete process.env.LM_API_TOKEN;
+      else process.env.LM_API_TOKEN = previousToken;
+    }
+  }, 60000);
+
+  it('stops before captures when the LM Studio model is missing and lists image-capable models with --model values', async () => {
+    const isolated = await startService();
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'other/vision-model', vision: true }, { key: 'text-only', vision: false }]) };
+      return { status: 404, body: { error: { message: 'not found' } } };
+    });
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      const statePath = join(isolated.directory, 'missing-model-state.json');
+      const lines: string[] = [];
+      const result = await runAutoTag({
+        server: isolated.origin,
+        token: isolated.tokens.agent,
+        provider: 'lmstudio',
+        assetIds: [picture.id],
+        stateFile: statePath,
+        destination: mock.url,
+        consentSendImages: false,
+        createModel: model => createLmStudioModel({ baseURL: mock.url, model }),
+        output: line => lines.push(line),
+      });
+      const output = lines.join('\n');
+      expect(result.exitCode).toBe(1);
+      expect(result.fatalStop).toMatch(/qwen\/qwen3-vl-4b/);
+      expect(output).toContain('--model other/vision-model');
+      expect(output).not.toContain('--model text-only');
+      expect(output).toContain('lms get qwen/qwen3-vl-4b');
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(0);
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      const suggestions = await jsonFetch<{ totalItems: number }>(isolated.origin + '/api/v1/suggestions?status=pending&page=1&pageSize=100', {
+        headers: { Authorization: 'Bearer ' + isolated.tokens.admin },
+      });
+      expect(suggestions.body.totalItems).toBe(0);
+    } finally {
+      await mock.close();
+      await isolated.stop();
+    }
+  }, 60000);
+
+  it('stops before captures for both a missing and a refused LM Studio API token, naming the variable and token settings without printing it', async () => {
+    const previousToken = process.env.LM_API_TOKEN;
+    const isolated = await startService();
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models' || recorded.path === '/v1/chat/completions') {
+        return { status: 401, body: { error: { message: 'An LM Studio API token is required', type: 'invalid_request_error', param: null, code: 'invalid_api_key' } } };
+      }
+      return { status: 404, body: {} };
+    });
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      const statePath = join(isolated.directory, 'lm-token-state.json');
+      delete process.env.LM_API_TOKEN;
+      const missingLines: string[] = [];
+      const missing = await runAutoTag({
+        server: isolated.origin,
+        token: isolated.tokens.agent,
+        provider: 'lmstudio',
+        assetIds: [picture.id],
+        stateFile: statePath,
+        destination: mock.url,
+        consentSendImages: false,
+        createModel: model => createLmStudioModel({ baseURL: mock.url, model }),
+        output: line => missingLines.push(line),
+      });
+      const missingOutput = missingLines.join('\n');
+      expect(missing.exitCode).toBe(1);
+      expect(missingOutput).toContain('LM_API_TOKEN');
+      expect(missingOutput).toContain('LM Studio Developer page > Server Settings > Manage Tokens');
+      expect(missingOutput).toMatch(/requires an API token/i);
+      expect(missingOutput).not.toMatch(/refused the API token/i);
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(0);
+
+      process.env.LM_API_TOKEN = 'lm-dummy-core-refused-token';
+      const refusedLines: string[] = [];
+      const refused = await runAutoTag({
+        server: isolated.origin,
+        token: isolated.tokens.agent,
+        provider: 'lmstudio',
+        assetIds: [picture.id],
+        stateFile: statePath,
+        destination: mock.url,
+        consentSendImages: false,
+        createModel: model => createLmStudioModel({ baseURL: mock.url, model }),
+        output: line => refusedLines.push(line),
+      });
+      const refusedOutput = refusedLines.join('\n');
+      expect(refused.exitCode).toBe(1);
+      expect(refusedOutput).toMatch(/refused the API token/i);
+      expect(refusedOutput).toContain('LM_API_TOKEN');
+      expect(refusedOutput).toContain('LM Studio Developer page > Server Settings > Manage Tokens');
+      expect(refusedOutput).not.toContain('lm-dummy-core-refused-token');
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(0);
+      const lastRequest = mock.requests[mock.requests.length - 1];
+      expect(lastRequest.headers.authorization).toBe('Bearer lm-dummy-core-refused-token');
+    } finally {
+      if (previousToken === undefined) delete process.env.LM_API_TOKEN;
+      else process.env.LM_API_TOKEN = previousToken;
+      await mock.close();
+      await isolated.stop();
+    }
+  }, 60000);
+
+  it('stops before captures when the LM Studio server is not running', async () => {
+    const isolated = await startService();
+    const closed = await closedPort();
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      const statePath = join(isolated.directory, 'lm-server-down-state.json');
+      const lines: string[] = [];
+      const result = await runAutoTag({
+        server: isolated.origin,
+        token: isolated.tokens.agent,
+        provider: 'lmstudio',
+        assetIds: [picture.id],
+        stateFile: statePath,
+        destination: closed,
+        consentSendImages: false,
+        createModel: model => createLmStudioModel({ baseURL: closed, model }),
+        output: line => lines.push(line),
+      });
+      const output = lines.join('\n');
+      expect(result.exitCode).toBe(1);
+      expect(output).toMatch(/not reachable|Start LM Studio/i);
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      const suggestions = await jsonFetch<{ totalItems: number }>(isolated.origin + '/api/v1/suggestions?status=pending&page=1&pageSize=100', {
+        headers: { Authorization: 'Bearer ' + isolated.tokens.admin },
+      });
+      expect(suggestions.body.totalItems).toBe(0);
+    } finally {
+      await isolated.stop();
+    }
+  }, 60000);
+
+  it('retries malformed or cut-off LM Studio output once at most, then submits or fails without creating a suggestion', async () => {
+    const malformedAsset = await freshAsset('lm-retry');
+    const malformedCapture = await prepareCapture(malformedAsset);
+    const malformedState = await preloadState('lm-retry-state', malformedAsset, malformedCapture);
+    let retryChatCalls = 0;
+    const retryMock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }]) };
+      if (recorded.path === '/v1/chat/completions') {
+        retryChatCalls++;
+        if (retryChatCalls === 1) return { body: lmCompletion('not json', 'qwen/qwen3-vl-4b') };
+        return { body: lmCompletion(JSON.stringify({ tags: ['retried', 'local'], description: 'Retried local answer.', confidence: 0.6 }), 'qwen/qwen3-vl-4b') };
+      }
+      return { status: 404, body: {} };
+    });
+    try {
+      const retried = await runCore([malformedAsset.id], malformedState, model => createLmStudioModel({ baseURL: retryMock.url, model }), { provider: 'lmstudio', consentSendImages: false, destination: retryMock.url });
+      expect(retried.result).toMatchObject({ exitCode: 0, submitted: 1, failed: 0 });
+      expect(retryMock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(2);
+      const pending = await pendingSuggestions(malformedAsset.id);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({ model: 'lmstudio:qwen/qwen3-vl-4b', tags: ['retried', 'local'] });
+    } finally {
+      await retryMock.close();
+    }
+
+    const cutAsset = await freshAsset('lm-cutoff');
+    const cutCapture = await prepareCapture(cutAsset);
+    const cutState = await preloadState('lm-cutoff-state', cutAsset, cutCapture);
+    const cutMock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }]) };
+      if (recorded.path === '/v1/chat/completions') return { body: lmCompletion('{"tags":["cut', 'qwen/qwen3-vl-4b', 'length') };
+      return { status: 404, body: {} };
+    });
+    try {
+      const cut = await runCore([cutAsset.id], cutState, model => createLmStudioModel({ baseURL: cutMock.url, model }), { provider: 'lmstudio', consentSendImages: false, destination: cutMock.url });
+      expect(cut.result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1 });
+      expect(cutMock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(2);
+      expect(cut.output).toMatch(/cut off|max_tokens/i);
+      expect(await pendingSuggestions(cutAsset.id)).toHaveLength(0);
+    } finally {
+      await cutMock.close();
+    }
+  }, 120000);
+
+  it('keeps the existing validation as the last word on LM Studio output', async () => {
+    const asset = await freshAsset('lm-invalid');
+    const captureId = await prepareCapture(asset);
+    const statePath = await preloadState('lm-invalid-state', asset, captureId);
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }]) };
+      if (recorded.path === '/v1/chat/completions') return { body: lmCompletion(JSON.stringify({ tags: ['ok'], description: 'desc', confidence: 2 }), 'qwen/qwen3-vl-4b') };
+      return { status: 404, body: {} };
+    });
+    try {
+      const result = await runCore([asset.id], statePath, model => createLmStudioModel({ baseURL: mock.url, model }), { provider: 'lmstudio', consentSendImages: false, destination: mock.url });
+      expect(result.result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1 });
+      expect(result.output).toMatch(/confidence is outside/i);
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(1);
+      expect(await pendingSuggestions(asset.id)).toHaveLength(0);
+    } finally {
+      await mock.close();
+    }
+  }, 60000);
+
+  it('stops the run on connection loss during a model request before processing later assets', async () => {
+    const first = await freshAsset('lm-loss-a');
+    const second = await freshAsset('lm-loss-b');
+    const firstCapture = await prepareCapture(first);
+    const secondCapture = await prepareCapture(second);
+    const statePath = await preloadStateMany('lm-loss-state', [
+      { asset: first, captureId: firstCapture },
+      { asset: second, captureId: secondCapture },
+    ]);
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }]) };
+      if (recorded.path === '/v1/chat/completions') return { destroy: true };
+      return { status: 404, body: {} };
+    });
+    try {
+      const result = await runCore([first.id, second.id], statePath, model => createLmStudioModel({ baseURL: mock.url, model }), { provider: 'lmstudio', consentSendImages: false, destination: mock.url });
+      expect(result.result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1, skipped: 1 });
+      expect(result.result.fatalStop).toMatch(/connection/i);
+      expect(result.output).toMatch(/Not processed: lm-loss-b\.png/);
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(1);
+      expect(await pendingSuggestions(first.id)).toHaveLength(0);
+      expect(await pendingSuggestions(second.id)).toHaveLength(0);
+    } finally {
+      await mock.close();
+    }
+  }, 60000);
+
+  it('does not reuse an old unsubmitted answer when provider or model changed, and still loads legacy state safely', async () => {
+    const asset = await freshAsset('lm-model-change');
+    const captureId = await prepareCapture(asset);
+    const statePath = await preloadState('lm-model-change-state', asset, captureId, {
+      validated: { tags: ['old'], description: 'Old model answer.', confidence: 0.5 },
+      provider: 'lmstudio',
+      requestedModel: 'qwen/qwen3-vl-4b',
+      model: 'qwen/qwen3-vl-4b',
+    });
+    const fake = fakeModel(success({ tags: ['new', 'answer'], description: 'New model answer.', confidence: 0.8, model: 'other/vision-model' }));
+    const changed = await runCore([asset.id], statePath, fake.createModel, { provider: 'lmstudio', model: 'other/vision-model', consentSendImages: false });
+    expect(changed.result).toMatchObject({ exitCode: 0, submitted: 1, failed: 0 });
+    expect(fake.calls).toBe(1);
+    expect(changed.output).toMatch(/Notice: saved state .*provider lmstudio.*model qwen\/qwen3-vl-4b.*provider lmstudio.*model other\/vision-model.*not reusing/i);
+    const pending = await pendingSuggestions(asset.id);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ model: 'lmstudio:other/vision-model', tags: ['new', 'answer'], description: 'New model answer.' });
+    const state = await loadState(statePath, service.origin);
+    expect(state).toMatchObject({ provider: 'lmstudio', model: 'other/vision-model' });
+    expect(state.entries[stateKey(asset.id, asset.revision)]).toMatchObject({ provider: 'lmstudio', requestedModel: 'other/vision-model', model: 'other/vision-model' });
+
+    const legacyAsset = await freshAsset('lm-legacy');
+    const legacyStatePath = await preloadState('lm-legacy-state', legacyAsset, await prepareCapture(legacyAsset), {
+      validated: { tags: ['legacy'], description: 'Legacy answer.', confidence: 0.4 },
+      model: 'legacy-model',
+    });
+    const legacyText = await readFile(legacyStatePath, 'utf8');
+    expect(legacyText).not.toContain('provider');
+    expect(legacyText).not.toContain('requestedModel');
+    const loaded = await loadState(legacyStatePath, service.origin);
+    expect(loaded.entries[stateKey(legacyAsset.id, legacyAsset.revision)]).toMatchObject({ validated: { tags: ['legacy'] }, model: 'legacy-model' });
+  }, 60000);
+
+  it('runs the CLI with LM Studio as default without --consent-send-images, prints tags/time and never leaks LM_API_TOKEN', async () => {
+    const isolated = await startService();
+    const worker = await startWorker(isolated);
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }]) };
+      if (recorded.path === '/v1/chat/completions') return { body: lmCompletion(JSON.stringify({ tags: ['cli-local', 'image'], description: 'CLI local image.', confidence: 0.72 }), 'qwen/qwen3-vl-4b') };
+      return { status: 404, body: {} };
+    });
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      const statePath = join(isolated.directory, 'lm-cli-state.json');
+      const tokenFile = join(isolated.directory, 'agent.txt');
+      const result = await runCli(
+        ['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--model-server', mock.url, '--limit', '1'],
+        { LM_API_TOKEN: 'lm-cli-secret-never-print', ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined, ANTHROPIC_BASE_URL: undefined, ANTHROPIC_PROFILE: undefined },
+      );
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stdout).toContain('Provider: LM Studio');
+      expect(result.stdout).toContain('Destination: ' + mock.url);
+      expect(result.stdout).toContain('Model: qwen/qwen3-vl-4b');
+      expect(result.stdout).toContain('on this computer and to no cloud service from this tool');
+      expect(result.stdout).toMatch(/Suggested tags for picture\.png in \d+\.\ds: cli-local, image/);
+      expect(result.stdout).toContain('Submitted: 1');
+      expect(result.stdout).not.toContain('Anthropic');
+      expect(result.stdout).not.toContain('lm-cli-secret-never-print');
+      expect(result.stderr).not.toContain('lm-cli-secret-never-print');
+      expect(result.stdout).not.toContain(isolated.tokens.agent);
+      expect(mock.requests.find(request => request.path === '/v1/chat/completions')?.headers.authorization).toBe('Bearer lm-cli-secret-never-print');
+      const pending = await pendingSuggestionsFor(isolated, picture.id);
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({ model: 'lmstudio:qwen/qwen3-vl-4b', tags: ['cli-local', 'image'], description: 'CLI local image.' });
+      const state = await loadState(statePath, isolated.origin);
+      expect(state).toMatchObject({ provider: 'lmstudio', model: 'qwen/qwen3-vl-4b' });
+      expect(state.entries[stateKey(picture.id, picture.revision)]).toMatchObject({ provider: 'lmstudio', requestedModel: 'qwen/qwen3-vl-4b', model: 'qwen/qwen3-vl-4b' });
+      const stateText = await readFile(statePath, 'utf8');
+      expect(stateText).not.toContain('lm-cli-secret-never-print');
+      const second = await runCli(
+        ['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath, '--model-server', mock.url, '--limit', '1'],
+        { LM_API_TOKEN: 'lm-cli-secret-never-print', ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined, ANTHROPIC_BASE_URL: undefined, ANTHROPIC_PROFILE: undefined },
+      );
+      expect(second.code, second.stderr).toBe(0);
+      expect(second.stdout).toContain('Skipped: 1');
+      expect(second.stdout).toContain('Submitted: 0');
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(1);
+      expect(await pendingSuggestionsFor(isolated, picture.id)).toHaveLength(1);
+    } finally {
+      await mock.close();
+      if (worker.exitCode === null) {
+        await new Promise<void>(resolveExit => {
+          worker.once('exit', () => resolveExit());
+          worker.kill();
+        });
+      }
+      await isolated.stop();
+    }
+  }, 120000);
+
+  it('refuses non-loopback LM Studio addresses and reports missing server/model errors from the CLI before captures', async () => {
+    const isolated = await startService();
+    const mock = await startMockLmStudio(recorded => {
+      if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'other/vision-model', vision: true }]) };
+      return { status: 404, body: {} };
+    });
+    const closed = await closedPort();
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      const tokenFile = join(isolated.directory, 'agent.txt');
+      const statePath = join(isolated.directory, 'lm-cli-error-state.json');
+      const baseArgs = ['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath];
+      const nonLoopback = await runCli([...baseArgs, '--model-server', 'http://example.com:1234'], {});
+      expect(nonLoopback.code).not.toBe(0);
+      expect(nonLoopback.stdout + nonLoopback.stderr).toMatch(/loopback/i);
+      expect(mock.requests).toHaveLength(0);
+      const missing = await runCli([...baseArgs, '--model-server', mock.url], {});
+      expect(missing.code).not.toBe(0);
+      expect(missing.stdout).toContain('--model other/vision-model');
+      expect(missing.stdout).toContain('lms get qwen/qwen3-vl-4b');
+      expect(missing.stdout).toMatch(/does not have the model/i);
+      expect(mock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(0);
+      const unreachable = await runCli([...baseArgs, '--model-server', closed], {});
+      expect(unreachable.code).not.toBe(0);
+      expect(unreachable.stdout + unreachable.stderr).toMatch(/not reachable|Start LM Studio/i);
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      const suggestions = await jsonFetch<{ totalItems: number }>(isolated.origin + '/api/v1/suggestions?status=pending&page=1&pageSize=100', {
+        headers: { Authorization: 'Bearer ' + isolated.tokens.admin },
+      });
+      expect(suggestions.body.totalItems).toBe(0);
+    } finally {
+      await mock.close();
+      await isolated.stop();
+    }
+  }, 60000);
+});
+
+async function pendingSuggestionsFor(target: Service, assetId: string) {
+  const result = await jsonFetch<{ items: Array<{ model: string; tags: string[]; description: string; confidence: number; status: string }> }>(
+    target.origin + '/api/v1/suggestions?status=pending&page=1&pageSize=100',
+    { headers: { Authorization: 'Bearer ' + target.tokens.admin } },
+  );
+  expect(result.status).toBe(200);
+  return result.body.items.filter(item => (item as { assetId?: string }).assetId === assetId);
+}
