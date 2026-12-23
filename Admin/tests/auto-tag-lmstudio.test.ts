@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createLmStudioModel, normalizeModelServer } from '../tools/lmstudio-adapter.ts';
-import { formatSuggestionModel, MODEL_PROMPT } from '../tools/model.ts';
+import { formatSuggestionModel, LMSTUDIO_PROMPT } from '../tools/model.ts';
+import { validateModelOutput } from '../tools/auto-tag-core.ts';
 
 const ORIGINAL_LM_TOKEN = process.env.LM_API_TOKEN;
 afterEach(() => {
@@ -127,7 +128,7 @@ describe('LM Studio adapter', () => {
       expect(chatRequest.headers['content-type']).toContain('application/json');
       expect(chatRequest.bodyText).not.toContain('lm-dummy-token-never-print');
       const body = chatRequest.body;
-      expect(body).toMatchObject({ model: 'custom/vision-model', temperature: 0, max_tokens: 1024, stream: false });
+      expect(body).toMatchObject({ model: 'custom/vision-model', temperature: 0, max_tokens: 600, stream: false });
       const format = body.response_format as { type: string; json_schema: { name: string; strict: boolean; schema: Record<string, unknown> } };
       expect(format.type).toBe('json_schema');
       expect(format.json_schema.name).toBe('asset_tags');
@@ -135,20 +136,23 @@ describe('LM Studio adapter', () => {
       expect(format.json_schema.schema).toMatchObject({
         type: 'object',
         properties: {
-          tags: { type: 'array', items: { type: 'string' } },
-          description: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string', maxLength: 40 }, minItems: 1, maxItems: 12 },
+          description: { type: 'string', maxLength: 400 },
           confidence: { type: 'number' },
         },
         required: ['tags', 'description', 'confidence'],
         additionalProperties: false,
       });
+      const schemaProperties = (format.json_schema.schema.properties as Record<string, unknown>);
+      expect(Object.keys(schemaProperties)).toEqual(['tags', 'description', 'confidence']);
       const messages = body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>;
       expect(messages).toHaveLength(1);
       expect(messages[0].role).toBe('user');
       expect(messages[0].content).toHaveLength(3);
       expect(messages[0].content[0]).toMatchObject({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.from(first).toString('base64') } });
       expect(messages[0].content[1]).toMatchObject({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.from(second).toString('base64') } });
-      expect(messages[0].content[2]).toEqual({ type: 'text', text: MODEL_PROMPT });
+      expect(messages[0].content[2]).toEqual({ type: 'text', text: LMSTUDIO_PROMPT });
+      expect(LMSTUDIO_PROMPT.endsWith(' Return 4 to 10 different tags. Never repeat a tag. Tag only what is there, never what is missing. Do not tag the picture itself, such as screenshot, rendered, 3d or background. Then describe the asset in one or two sentences.')).toBe(true);
     } finally {
       await fake.close();
     }
@@ -358,6 +362,40 @@ describe('LM Studio adapter', () => {
     } finally {
       if (previousToken === undefined) delete process.env.LM_API_TOKEN;
       else process.env.LM_API_TOKEN = previousToken;
+      await fake.close();
+    }
+  });
+});
+
+describe('LM Studio output validation', () => {
+  it('reduces repeated tags to distinct tags through existing validation and cleanly rejects over-limit raw tag arrays', async () => {
+    const fake = await startFakeLmStudio((recorded, _index, response) => {
+      if (recorded.path === '/v1/chat/completions') {
+        return sendJson(response, 200, completion(JSON.stringify({
+          tags: ['no-annotation', 'no-annotation', 'crate', 'Crate', ' crate '],
+          description: 'A crate with repeated tags.',
+          confidence: 0.9,
+        })));
+      }
+      return sendJson(response, 404, {});
+    });
+    try {
+      const result = await createLmStudioModel({ baseURL: fake.url, model: 'qwen/qwen3-vl-4b' }).analyze([{ bytes: new Uint8Array([1]) }]);
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('expected success');
+      const validated = validateModelOutput(result);
+      expect(validated.ok).toBe(true);
+      if (!validated.ok) throw new Error('expected valid output');
+      expect(validated.validated.tags).toEqual(['no-annotation', 'crate']);
+      const tooMany = validateModelOutput({
+        tags: Array.from({ length: 33 }, () => 'no-annotation'),
+        description: 'Too many raw tags.',
+        confidence: 0.9,
+      });
+      expect(tooMany).toMatchObject({ ok: false });
+      if (tooMany.ok) throw new Error('expected rejection');
+      expect(tooMany.reason).toMatch(/at most 32 tags/i);
+    } finally {
       await fake.close();
     }
   });
