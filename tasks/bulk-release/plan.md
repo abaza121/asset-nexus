@@ -14,7 +14,7 @@ Out of scope: license/source fields, rename/move identity migration, LAN access,
 
 ## Lanes
 
-At most two workers run at once, both Claude Code on Sonnet 5.6 at high effort. The coordinator reviews every result, merges, commits the Unity lane, and pushes.
+At most two workers run at once. A1 and B1 run on Claude Code with Sonnet 5.6 at high effort, including any fixes to those two tasks. From A2 and B2 onward, at the user's direction on 2026-12-23, workers run on Pi with `deploy/deepseek-ai/deepseek-v4.1-flash-1214` at high effort: one new worker per lane, in that lane's existing workspace. The coordinator reviews every result, merges, commits the Unity lane, and pushes.
 
 | Lane | Owns | Workspace | Commits |
 |---|---|---|---|
