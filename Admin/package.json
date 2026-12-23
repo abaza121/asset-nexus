@@ -16,7 +16,8 @@
     "lint": "eslint .",
     "capture-worker": "tsx worker/main.ts",
     "test:capture": "playwright test e2e/capture-controls.spec.ts e2e/capture-page.spec.ts e2e/capture-worker.spec.ts",
-    "test:agent-contract": "tsx scripts/check-contract.ts && vitest run tests/agent-contract.test.ts"
+    "test:agent-contract": "tsx scripts/check-contract.ts && vitest run tests/agent-contract.test.ts",
+    "auto-tag": "tsx tools/auto-tag.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "1.3.1",
@@ -32,6 +33,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
     "@eslint/js": "10.0.1",
     "@hey-api/openapi-ts": "0.99.0",
     "@playwright/test": "1.65.1",

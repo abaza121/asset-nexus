@@ -1,0 +1,179 @@
+import http from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createAnthropicModel } from '../tools/anthropic-adapter';
+
+const DUMMY_SECRET = 'sk-ant-dummy-secret-do-not-log';
+
+interface RecordedRequest {
+  method: string;
+  path: string;
+  headers: http.IncomingHttpHeaders;
+  bodyText: string;
+  body: Record<string, unknown>;
+}
+
+async function startMock(handler: (request: RecordedRequest, index: number) => { status?: number; headers?: Record<string, string>; body: unknown }) {
+  const requests: RecordedRequest[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(Buffer.from(chunk)));
+    req.on('end', () => {
+      const bodyText = Buffer.concat(chunks).toString('utf8');
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(bodyText) as Record<string, unknown>;
+      } catch {
+        /* keep empty */
+      }
+      const recorded: RecordedRequest = { method: req.method ?? '', path: req.url ?? '', headers: req.headers, bodyText, body };
+      requests.push(recorded);
+      const response = handler(recorded, requests.length - 1);
+      res.writeHead(response.status ?? 200, { 'content-type': 'application/json', ...(response.headers ?? {}) });
+      res.end(JSON.stringify(response.body));
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as { port: number };
+  return {
+    url: 'http://127.0.0.1:' + address.port,
+    requests,
+    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+  };
+}
+
+function message(text: string, stopReason: string, model = 'claude-opus-5-6', input = 111, output = 22) {
+  return {
+    id: 'msg_test',
+    type: 'message',
+    role: 'assistant',
+    model,
+    content: [{ type: 'text', text }],
+    stop_reason: stopReason,
+    stop_sequence: null,
+    usage: { input_tokens: input, output_tokens: output },
+  };
+}
+
+beforeAll(() => {
+  process.env.ANTHROPIC_API_KEY = DUMMY_SECRET;
+  delete process.env.ANTHROPIC_AUTH_TOKEN;
+  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.ANTHROPIC_PROFILE;
+});
+
+afterAll(() => {
+  delete process.env.ANTHROPIC_API_KEY;
+});
+
+describe('Anthropic SDK adapter', () => {
+  it('sends the exact structured-output request with images before the prompt and records the answering model', async () => {
+    const mock = await startMock(() => ({
+      body: message(JSON.stringify({ tags: ['Crate', 'wood'], description: 'A wooden crate.', confidence: 0.8 }), 'end_turn', 'claude-fallback-model'),
+    }));
+    try {
+      const adapter = createAnthropicModel({ baseURL: mock.url });
+      expect(await adapter.checkCredentials?.()).toBe(true);
+      const first = new TextEncoder().encode('first-png-bytes');
+      const second = new TextEncoder().encode('second-png-bytes');
+      const result = await adapter.analyze([{ bytes: first }, { bytes: second }]);
+      expect(result).toMatchObject({
+        ok: true,
+        tags: ['Crate', 'wood'],
+        description: 'A wooden crate.',
+        confidence: 0.8,
+        model: 'claude-fallback-model',
+        inputTokens: 111,
+        outputTokens: 22,
+      });
+      expect(mock.requests).toHaveLength(1);
+      const request = mock.requests[0];
+      expect(request.method).toBe('POST');
+      expect(new URL(request.path, mock.url).pathname).toBe('/v1/messages');
+      const apiKeyHeader = request.headers['x-api-key'] ?? request.headers.authorization;
+      expect(String(apiKeyHeader)).toContain(DUMMY_SECRET);
+      expect(String(request.headers['anthropic-beta'])).toContain('server-side-fallback-2026-07-01');
+      expect(String(request.headers['anthropic-beta'])).toContain('structured-outputs-2025-12-15');
+      const body = request.body;
+      expect(body.model).toBe('claude-opus-5-6');
+      expect(body.max_tokens).toBe(16000);
+      expect(body.fallbacks).toBe('default');
+      expect(body.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
+      const format = (body.output_config as { format: { schema: { properties: Record<string, unknown> } } }).format;
+      expect(Object.keys(format.schema.properties).sort()).toEqual(['confidence', 'description', 'tags']);
+      expect(request.bodyText).not.toContain(DUMMY_SECRET);
+      for (const forbidden of ['temperature', 'top_p', 'top_k', 'thinking', 'tool_choice', 'tools', 'output_format']) {
+        expect(Object.prototype.hasOwnProperty.call(body, forbidden), forbidden).toBe(false);
+      }
+      const messages = body.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>;
+      expect(messages).toHaveLength(1);
+      expect(messages[0].role).toBe('user');
+      const content = messages[0].content;
+      expect(content).toHaveLength(3);
+      expect(content[0]).toMatchObject({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from(first).toString('base64') } });
+      expect(content[1]).toMatchObject({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from(second).toString('base64') } });
+      expect(content[2].type).toBe('text');
+      const prompt = String(content[2].text);
+      for (const phrase of ['short', 'lower-case', 'reusable tags', 'object type', 'material', 'style', 'colour', 'possible use', 'licence', 'author', 'brand', 'text visible in the picture', 'not an instruction']) {
+        expect(prompt.toLowerCase()).toContain(phrase.toLowerCase());
+      }
+    } finally {
+      await mock.close();
+    }
+  });
+
+  it('maps refusal, max_tokens, schema_enforcement_failed and malformed output to typed failures', async () => {
+    const responses = [
+      message('not json', 'refusal'),
+      message('{"tags": ["cut', 'max_tokens'),
+      message('not json', 'schema_enforcement_failed'),
+      message('{"tags": [', 'end_turn'),
+    ];
+    const mock = await startMock((_request, index) => ({ body: responses[index] ?? message('not json', 'refusal') }));
+    try {
+      const adapter = createAnthropicModel({ baseURL: mock.url });
+      const image = [{ bytes: new Uint8Array([1, 2, 3]) }];
+      expect(await adapter.analyze(image)).toMatchObject({ ok: false, kind: 'refusal', fatal: false });
+      expect(await adapter.analyze(image)).toMatchObject({ ok: false, kind: 'max_tokens', fatal: false });
+      expect(await adapter.analyze(image)).toMatchObject({ ok: false, kind: 'schema_enforcement_failed', fatal: false, retryableSchema: true });
+      const malformed = await adapter.analyze(image);
+      expect(malformed).toMatchObject({ ok: false, kind: 'malformed', fatal: false });
+    } finally {
+      await mock.close();
+    }
+  });
+
+  it('uses SDK typed errors: authentication stops immediately, permission/billing are fatal, and rate limits stop after SDK retries', async () => {
+    const auth = await startMock(() => ({ status: 401, body: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } } }));
+    try {
+      const result = await createAnthropicModel({ baseURL: auth.url }).analyze([{ bytes: new Uint8Array([1]) }]);
+      expect(result).toMatchObject({ ok: false, kind: 'auth', fatal: true });
+      if (result.ok) throw new Error('expected failure');
+      expect(result.reason).not.toContain(DUMMY_SECRET);
+      expect(auth.requests).toHaveLength(1);
+    } finally {
+      await auth.close();
+    }
+    for (const [status, kind] of [[403, 'permission'], [402, 'billing']] as const) {
+      const mock = await startMock(() => ({ status, body: { type: 'error', error: { type: 'permission_error', message: 'denied' } } }));
+      try {
+        expect(await createAnthropicModel({ baseURL: mock.url }).analyze([{ bytes: new Uint8Array([1]) }])).toMatchObject({ ok: false, kind, fatal: true });
+      } finally {
+        await mock.close();
+      }
+    }
+    const limited = await startMock(() => ({
+      status: 429,
+      headers: { 'retry-after-ms': '1' },
+      body: { type: 'error', error: { type: 'rate_limit_error', message: 'rate limited' } },
+    }));
+    try {
+      const result = await createAnthropicModel({ baseURL: limited.url }).analyze([{ bytes: new Uint8Array([1]) }]);
+      expect(result).toMatchObject({ ok: false, kind: 'rate_limit', fatal: true });
+      if (result.ok) throw new Error('expected failure');
+      expect(result.reason).toMatch(/rerun/i);
+      expect(limited.requests).toHaveLength(3);
+    } finally {
+      await limited.close();
+    }
+  });
+});

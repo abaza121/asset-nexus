@@ -94,26 +94,29 @@ describe('hashFilesSequential', () => {
       })),
     );
     const running = hashFilesSequential(files, { concurrency: 3, maxInFlightBytes: 8 });
-    const settle = async () => {
-      await new Promise(resolve => setTimeout(resolve, 0));
+    const waitFor = async (predicate: () => boolean, label: string) => {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        if (predicate()) return;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      throw new Error('Timed out waiting for ' + label);
     };
-    await settle();
+    await waitFor(() => started.length === 2, 'first two small files');
     expect(started).toEqual(['size-0', 'size-1']);
     expect(maxBytes).toBeLessThanOrEqual(8);
     pending.shift()!();
-    await settle();
+    await waitFor(() => started.length === 3, 'third small file');
     expect(started).toEqual(['size-0', 'size-1', 'size-2']);
     expect(maxBytes).toBeLessThanOrEqual(8);
     pending.shift()!();
-    await settle();
+    await waitFor(() => pending.length === 1, 'two small completions');
     pending.shift()!();
-    await settle();
+    await waitFor(() => started.length === 4 && active === 1, 'large file alone');
     expect(started[3]).toBe('size-3');
-    expect(active).toBe(1);
     expect(largeAlone).toBe(true);
     expect(maxActive).toBeLessThanOrEqual(3);
     pending.shift()!();
-    await settle();
+    await waitFor(() => started.length === 5, 'final file after large');
     expect(started[4]).toBe('size-4');
     pending.shift()!();
     const hashes = await running;
