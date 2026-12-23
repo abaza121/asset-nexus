@@ -2,7 +2,7 @@
   "name": "com.example.asset-explorer",
   "displayName": "Asset Explorer MVP",
   "version": "0.1.0",
-  "unity": "6000.0",
+  "unity": "6000.6",
   "description": "Editor-only asset catalog browser with local, Poly Haven, hosted JSON providers, annotations, safe imports, and an optional Unity CLI sample.",
   "keywords": ["assets", "catalog", "editor", "polyhaven", "ai"],
   "dependencies": {

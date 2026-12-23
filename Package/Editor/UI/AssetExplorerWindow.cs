@@ -53,6 +53,7 @@ namespace Example.AssetExplorer
         private Button batchImportButton;
         private Button batchCancelButton;
         private bool suppressBatchCallbacks;
+        private bool browserFocusCallbacksRegistered;
         private bool compactView;
         private bool suppressSelectionNotifications;
 
@@ -115,43 +116,7 @@ namespace Example.AssetExplorer
             header.Add(refreshButton);
             root.Add(header);
 
-            var toolbar = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, paddingLeft = 8, paddingRight = 8, paddingBottom = 4 } };
-            var curationCaption = new Label(CurationScopeLabel)
-            {
-                name = "curationScopeLabel",
-                tooltip = CurationScopeTooltip,
-                style = { marginRight = 4 }
-            };
-            toolbar.Add(curationCaption);
-            curationFilter = new DropdownField
-            {
-                style = { width = 165 },
-                tooltip = CurationScopeTooltip,
-                name = "curationFilter"
-            };
-            curationFilter.RegisterValueChangedCallback(_ => ApplyCurationFilter());
-            toolbar.Add(curationFilter);
-            toolbar.Add(new Label("Sort") { style = { marginLeft = 12, marginRight = 4 } });
-            sortField = new DropdownField
-            {
-                choices = new List<string>(SortChoices),
-                index = 0,
-                style = { width = 100 },
-                name = "sortField",
-                tooltip = "Sort the fetched results before applying curation filtering"
-            };
-            sortField.RegisterValueChangedCallback(_ => ApplyCurationFilter());
-            toolbar.Add(sortField);
-            compactViewToggle = new Toggle("Compact cards")
-            {
-                value = compactView,
-                name = "compactViewToggle",
-                tooltip = CompactViewTooltip,
-                style = { marginLeft = 12 }
-            };
-            compactViewToggle.RegisterValueChangedCallback(change => ApplyViewMode(change.newValue));
-            toolbar.Add(compactViewToggle);
-            root.Add(toolbar);
+            root.Add(CreateToolbar());
 
             var settings = new Foldout { text = "Provider settings", value = false };
             settings.style.marginLeft = 8;
@@ -207,7 +172,13 @@ namespace Example.AssetExplorer
             };
             content.Add(browser);
 
-            detailPane = new ScrollView { style = { flexGrow = 1, minWidth = 270, paddingLeft = 10, paddingRight = 10 } };
+            var detailScroll = new ScrollView { style = { flexGrow = 1, minWidth = 270, paddingLeft = 10, paddingRight = 10 } };
+            detailPane = detailScroll;
+            detailScroll.RegisterCallback<FocusInEvent>(evt =>
+            {
+                if (this == null || detailPane == null) return;
+                if (evt.target is VisualElement target) detailScroll.ScrollTo(target);
+            }, TrickleDown.NoTrickleDown);
             content.Add(detailPane);
             statusLabel = new Label("Ready") { style = { paddingLeft = 8, paddingBottom = 5 } };
             root.Add(statusLabel);
@@ -215,6 +186,58 @@ namespace Example.AssetExplorer
             RebuildCurationFilter();
             BuildDetails();
             _ = RefreshAsync(false);
+        }
+
+        private VisualElement CreateToolbar()
+        {
+            var toolbar = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    flexWrap = Wrap.Wrap,
+                    alignItems = Align.Center,
+                    paddingLeft = 8,
+                    paddingRight = 8,
+                    paddingBottom = 4
+                }
+            };
+            var curationCaption = new Label(CurationScopeLabel)
+            {
+                name = "curationScopeLabel",
+                tooltip = CurationScopeTooltip,
+                style = { marginRight = 4, flexShrink = 1, whiteSpace = WhiteSpace.Normal }
+            };
+            toolbar.Add(curationCaption);
+            curationFilter = new DropdownField
+            {
+                style = { width = 165 },
+                tooltip = CurationScopeTooltip,
+                name = "curationFilter"
+            };
+            curationFilter.RegisterValueChangedCallback(_ => ApplyCurationFilter());
+            toolbar.Add(curationFilter);
+            toolbar.Add(new Label("Sort") { style = { marginLeft = 12, marginRight = 4 } });
+            sortField = new DropdownField
+            {
+                choices = new List<string>(SortChoices),
+                index = 0,
+                style = { width = 100 },
+                name = "sortField",
+                tooltip = "Sort the fetched results before applying curation filtering"
+            };
+            sortField.RegisterValueChangedCallback(_ => ApplyCurationFilter());
+            toolbar.Add(sortField);
+            compactViewToggle = new Toggle("Compact cards")
+            {
+                value = compactView,
+                name = "compactViewToggle",
+                tooltip = CompactViewTooltip,
+                style = { marginLeft = 12 }
+            };
+            compactViewToggle.RegisterValueChangedCallback(change => ApplyViewMode(change.newValue));
+            toolbar.Add(compactViewToggle);
+            return toolbar;
         }
 
         private void RebuildProviderDropdown()
@@ -273,7 +296,77 @@ namespace Example.AssetExplorer
                 if (name != null) name.text = item.Name;
                 if (provider != null)
                     provider.text = item.ProviderId + "  •  " + item.AssetType + "  •  " + item.LicenseId;
+                ApplyRowSelectionStyle(row, name, provider, item);
             };
+            if (!browserFocusCallbacksRegistered)
+            {
+                browserFocusCallbacksRegistered = true;
+                browser.RegisterCallback<FocusInEvent>(_ => { if (this != null && browser != null) ApplyBrowserFocus(true); }, TrickleDown.NoTrickleDown);
+                browser.RegisterCallback<FocusOutEvent>(_ => { if (this != null && browser != null) ApplyBrowserFocus(false); }, TrickleDown.NoTrickleDown);
+            }
+        }
+
+        private bool IsSelectedAsset(CatalogAsset item)
+        {
+            if (item == null) return false;
+            if (selectedAssets.Count > 0) return selectedAssets.Any(asset => asset.GlobalId == item.GlobalId);
+            return selected != null && selected.GlobalId == item.GlobalId;
+        }
+
+        internal static void GetSelectedRowColors(bool dark, out Color background, out Color name, out Color secondary, out Color accent)
+        {
+            // A single high-contrast selection palette works in both Editor skins: Unity's
+            // focused-row style forces white text, so the background and both text colours are
+            // chosen together rather than inheriting a theme text colour.
+            background = new Color32(31, 78, 121, 255);
+            name = Color.white;
+            secondary = new Color32(217, 230, 242, 255);
+            accent = new Color32(154, 208, 255, 255);
+        }
+
+        private void ApplyRowSelectionStyle(VisualElement row, Label name, Label provider, CatalogAsset item)
+        {
+            if (row == null) return;
+            bool selected = IsSelectedAsset(item);
+            if (selected)
+            {
+                GetSelectedRowColors(EditorGUIUtility.isProSkin, out Color background, out Color nameColor, out Color secondary, out Color accent);
+                row.style.backgroundColor = background;
+                row.style.borderLeftWidth = 4;
+                row.style.borderLeftColor = accent;
+                if (name != null) name.style.color = nameColor;
+                if (provider != null) provider.style.color = secondary;
+            }
+            else
+            {
+                row.style.backgroundColor = new StyleColor(StyleKeyword.Null);
+                row.style.borderLeftWidth = 0;
+                row.style.borderLeftColor = new StyleColor(StyleKeyword.Null);
+                if (name != null) name.style.color = new StyleColor(StyleKeyword.Null);
+                if (provider != null) provider.style.color = new StyleColor(StyleKeyword.Null);
+            }
+        }
+
+        private void RefreshBrowserRows()
+        {
+            if (browser != null) browser.RefreshItems();
+        }
+
+        private void ApplyBrowserFocus(bool focused)
+        {
+            if (browser == null) return;
+            bool dark = EditorGUIUtility.isProSkin;
+            Color color = dark ? new Color32(104, 178, 255, 255) : new Color32(32, 102, 178, 255);
+            float width = focused ? 2 : 0;
+            browser.style.borderTopWidth = width;
+            browser.style.borderBottomWidth = width;
+            browser.style.borderLeftWidth = width;
+            browser.style.borderRightWidth = width;
+            browser.style.borderTopColor = focused ? color : new StyleColor(StyleKeyword.Null);
+            browser.style.borderBottomColor = focused ? color : new StyleColor(StyleKeyword.Null);
+            browser.style.borderLeftColor = focused ? color : new StyleColor(StyleKeyword.Null);
+            browser.style.borderRightColor = focused ? color : new StyleColor(StyleKeyword.Null);
+            RefreshBrowserRows();
         }
 
         private void ApplyViewMode(bool compact)
@@ -283,6 +376,7 @@ namespace Example.AssetExplorer
                 compactViewToggle.SetValueWithoutNotify(compact);
             var keepIds = CurrentSelectedIds();
             ConfigureBrowser();
+            if (browser != null) browser.Rebuild();
             RestoreSelection(keepIds);
         }
 
@@ -407,6 +501,7 @@ namespace Example.AssetExplorer
             foreach (int index in sorted) selectedAssets.Add(assets[index]);
             selected = selectedAssets.Count > 0 ? selectedAssets[0] : null;
             rememberedSelection = selectedAssets.Select(asset => asset.GlobalId).ToList();
+            RefreshBrowserRows();
             BuildDetails();
         }
 
@@ -440,7 +535,6 @@ namespace Example.AssetExplorer
                 SetBrowserSelection(all);
                 evt.StopPropagation();
                 evt.StopImmediatePropagation();
-                evt.PreventDefault();
                 return;
             }
             if (evt.shiftKey && (evt.keyCode == KeyCode.UpArrow || evt.keyCode == KeyCode.DownArrow))
@@ -480,7 +574,6 @@ namespace Example.AssetExplorer
                 });
                 evt.StopPropagation();
                 evt.StopImmediatePropagation();
-                evt.PreventDefault();
             }
         }
 
@@ -563,6 +656,7 @@ namespace Example.AssetExplorer
             {
                 suppressSelectionNotifications = false;
             }
+            RefreshBrowserRows();
             BuildDetails();
         }
 
@@ -645,7 +739,9 @@ namespace Example.AssetExplorer
             }
             selected = asset;
             detailPane.Add(new Label(asset.Name) { style = { fontSize = 17, unityFontStyleAndWeight = FontStyle.Bold, marginBottom = 5 } });
-            detailPane.Add(new Label(asset.Description));
+            var descriptionLabel = new Label(asset.Description) { name = "assetDescription" };
+            descriptionLabel.style.whiteSpace = WhiteSpace.Normal;
+            detailPane.Add(descriptionLabel);
             detailPane.Add(new Label($"ID: {asset.GlobalId}\nType: {asset.AssetType}\nLicense: {asset.LicenseId}"));
             BuildImportControls(asset, ct);
             var preview = new Image { scaleMode = ScaleMode.ScaleToFit, style = { height = 145, marginTop = 8, marginBottom = 8 } };
@@ -667,7 +763,7 @@ namespace Example.AssetExplorer
                 value = string.Join("\n", annotation.CustomMetadata.Select(x => x.Key + "=" + x.Value))
             };
             detailPane.Add(metadata);
-            detailPane.Add(new Button(() =>
+            var saveAnnotations = new Button(() =>
             {
                 annotation.Favorite = favorite.value;
                 annotation.Status = status.value;
@@ -682,20 +778,24 @@ namespace Example.AssetExplorer
                 AnnotationStore.Current.Save(annotation);
                 statusLabel.text = "Saved annotations for " + asset.GlobalId;
                 if (curationFilter.value == "Favorites") ApplyCurationFilter();
-            }) { text = "Save tags, status and metadata" });
+            }) { text = "Save tags, status and metadata" };
+            detailPane.Add(saveAnnotations);
+            RegisterMultilineTabNavigation(metadata, status, saveAnnotations);
 
             detailPane.Add(new Label("Comments") { style = { unityFontStyleAndWeight = FontStyle.Bold, marginTop = 10 } });
             foreach (var comment in annotation.Comments)
                 detailPane.Add(new Label(comment.CreatedUtc + ": " + comment.Text));
             var newComment = new TextField { multiline = true };
             detailPane.Add(newComment);
-            detailPane.Add(new Button(() =>
+            var addComment = new Button(() =>
             {
                 if (string.IsNullOrWhiteSpace(newComment.value)) return;
                 annotation.Comments.Add(new AssetComment { Text = newComment.value.Trim(), CreatedUtc = DateTime.UtcNow.ToString("o") });
                 AnnotationStore.Current.Save(annotation);
                 BuildDetails();
-            }) { text = "Add comment" });
+            }) { text = "Add comment" };
+            detailPane.Add(addComment);
+            RegisterMultilineTabNavigation(newComment, saveAnnotations, addComment);
 
             var collectionName = new TextField("Collection name");
             detailPane.Add(collectionName);
@@ -709,6 +809,21 @@ namespace Example.AssetExplorer
 
             if (!string.IsNullOrEmpty(asset.SourceUrl))
                 detailPane.Add(new Button(() => Application.OpenURL(asset.SourceUrl)) { text = "Open source website" });
+        }
+
+        private static void RegisterMultilineTabNavigation(TextField field, VisualElement previous, VisualElement next)
+        {
+            field.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                bool tabKey = evt.keyCode == KeyCode.Tab;
+                bool syntheticTabCharacter = evt.keyCode == KeyCode.None && evt.character == '\t';
+                if (!tabKey && !syntheticTabCharacter) return;
+                evt.StopPropagation();
+                evt.StopImmediatePropagation();
+                if (syntheticTabCharacter) return;
+                var target = evt.shiftKey ? previous : next;
+                if (target != null && target.enabledSelf) target.Focus();
+            }, TrickleDown.TrickleDown);
         }
 
         private void BuildImportControls(CatalogAsset asset, CancellationToken ct)
@@ -776,8 +891,9 @@ namespace Example.AssetExplorer
                     prepared = result;
                     long knownBytes = result.Plan.Files.Sum(f => f.SizeBytes ?? 0);
                     bool unknown = result.Plan.Files.Any(f => !f.SizeBytes.HasValue);
-                    fileSet.text = result.Plan.Files.Count + " files; " + knownBytes + " known bytes" + (unknown ? "; some sizes unknown" : "") + "\n" +
-                        string.Join("\n", result.Plan.Files.Select(f => f.RelativePath + " — " + (f.SizeBytes.HasValue ? f.SizeBytes.Value + " bytes" : "size unknown")));
+                    fileSet.text = result.Plan.Files.Count + (result.Plan.Files.Count == 1 ? " file; " : " files; ") +
+                        FormatSizeSummary(knownBytes, unknown) + "\n" +
+                        string.Join("\n", result.Plan.Files.Select(f => f.RelativePath + " — " + (f.SizeBytes.HasValue ? FormatSize(f.SizeBytes.Value) : "size unknown")));
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
@@ -839,12 +955,15 @@ namespace Example.AssetExplorer
                 if (loading || preparing || importCts != null || ct.IsCancellationRequested) return;
                 var job = prepared;
                 if (AssetImportService.GetPreparedImportBlockReason(job) != null) return;
+                if (CancelPendingSearchForImport() && statusLabel != null)
+                    statusLabel.text = "Pending search canceled when import started.";
                 bool restoreFocus = import.focusController?.focusedElement == import;
                 importCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var importToken = importCts.Token;
                 var jobCts = importCts;
                 UpdateControls();
                 feedback.text = "Staging selected asset...";
+                if (restoreFocus && cancel.enabledSelf) cancel.Focus();
                 StagedAsset staged = null;
                 string result = "Import did not complete.";
                 try
@@ -852,14 +971,14 @@ namespace Example.AssetExplorer
                     var progress = new Progress<BundleStageProgress>(value =>
                     {
                         if (this == null || ct.IsCancellationRequested || importToken.IsCancellationRequested || !ReferenceEquals(importCts, jobCts)) return;
-                        feedback.text = value.Phase == "Converting" ? "Converting " + value.RelativePath + " with Blender..." : "Staging " + value.FileIndex + "/" + value.FileCount + ": " + value.RelativePath + " (" + value.BytesTransferred + " bytes)";
+                        feedback.text = value.Phase == "Converting" ? "Converting " + value.RelativePath + " with Blender..." : "Staging " + value.FileIndex + "/" + value.FileCount + ": " + value.RelativePath + " (" + FormatSize(value.BytesTransferred) + ")";
                     });
                     staged = await AssetImportService.StagePreparedAsync(job, importToken, progress);
                     importToken.ThrowIfCancellationRequested();
                     feedback.text = "Completing import (cannot cancel)...";
                     cancel.SetEnabled(false);
                     string imported = AssetImportService.CompleteImport(staged, importDestination, importRecordStore);
-                    result = "Imported " + job.Plan.Files.Count + " files: " + imported;
+                    result = "Imported " + job.Plan.Files.Count + (job.Plan.Files.Count == 1 ? " file: " : " files: ") + imported;
                     Selection.activeObject = AssetDatabase.LoadMainAssetAtPath(imported);
                     EditorGUIUtility.PingObject(Selection.activeObject);
                 }
@@ -874,7 +993,7 @@ namespace Example.AssetExplorer
                 }
                 if (ct.IsCancellationRequested || this == null || detailPane == null) return;
                 UpdateControls();
-                if (restoreFocus && import.focusController?.focusedElement == null) import.Focus();
+                if (restoreFocus && import.enabledSelf && import.panel != null) import.Focus();
                 feedback.text = result;
                 if (statusLabel != null) statusLabel.text = result;
             }
@@ -892,6 +1011,18 @@ namespace Example.AssetExplorer
             group.Add(feedback);
             PopulateVariants();
             if (variants.Count == 0) _ = LoadVariantsAsync();
+        }
+
+        private bool CancelPendingSearchForImport()
+        {
+            var pending = searchCts;
+            if (pending == null) return false;
+            try
+            {
+                pending.Cancel();
+                return true;
+            }
+            catch (ObjectDisposedException) { return false; }
         }
 
         private void CancelBatch()
@@ -1001,6 +1132,12 @@ namespace Example.AssetExplorer
                 }
                 SetListControlsEnabled(!batch.IsImporting);
                 UpdateBatchControls(batch);
+                if (batch.IsImporting && !batch.IsCompleting && batchCancelButton != null && batchCancelButton.enabledSelf)
+                {
+                    var focused = browser != null ? browser.focusController?.focusedElement as VisualElement : null;
+                    if (focused == null || ReferenceEquals(focused, batchImportButton) || ReferenceEquals(focused, batchCancelButton))
+                        batchCancelButton.Focus();
+                }
             };
             batch.ItemChanged += batchItemHandler;
             batch.StateChanged += batchStateHandler;
@@ -1030,6 +1167,12 @@ namespace Example.AssetExplorer
             int position = batch.IndexOf(item);
             if (position < 0) return;
             bool wasOversized = batch.ExceedsLimit;
+            var focusedBefore = browser != null ? browser.focusController?.focusedElement as VisualElement : null;
+            batchRows.TryGetValue(item, out var removedRow);
+            bool focusInRemovedRow = removedRow != null && removedRow.Root != null && focusedBefore != null &&
+                (ReferenceEquals(focusedBefore, removedRow.Root) || removedRow.Root.Contains(focusedBefore));
+            bool focusWasVariant = focusInRemovedRow && removedRow.Variant != null &&
+                (ReferenceEquals(focusedBefore, removedRow.Variant) || removedRow.Variant.Contains(focusedBefore));
             batch.RemoveAt(position);
             var remaining = selectedAssets.Where(asset => !ReferenceEquals(asset, item.Asset) && asset.GlobalId != item.Asset.GlobalId).ToList();
             selectedAssets.Clear();
@@ -1039,6 +1182,7 @@ namespace Example.AssetExplorer
             if (batch.Count <= 1)
             {
                 BuildDetails();
+                if (focusInRemovedRow && browser != null) browser.Focus();
                 return;
             }
             if (batchRows != null && batchRows.TryGetValue(item, out var row))
@@ -1061,11 +1205,32 @@ namespace Example.AssetExplorer
                 if (batchRows != null)
                     foreach (var remainingRow in batchRows.Values) UpdateBatchRow(remainingRow, remainingRow.Item, batch);
                 UpdateBatchControls(batch);
+                RestoreFocusAfterBatchRemoval(batch, focusInRemovedRow, focusWasVariant, position);
                 var token = batchCts != null ? batchCts.Token : CancellationToken.None;
                 _ = PrepareBatchAsync(batch, token);
                 return;
             }
             UpdateBatchControls(batch);
+            RestoreFocusAfterBatchRemoval(batch, focusInRemovedRow, focusWasVariant, position);
+        }
+
+        private void RestoreFocusAfterBatchRemoval(BatchImport batch, bool focusInRemovedRow, bool focusWasVariant, int removedPosition)
+        {
+            if (!focusInRemovedRow || batch == null || browser == null) return;
+            if (batch.Count > 1 && batchRows != null)
+            {
+                int nextPosition = Math.Min(removedPosition, batch.Count - 1);
+                if (nextPosition >= 0 && batchRows.TryGetValue(batch.Items[nextPosition], out var nextRow))
+                {
+                    VisualElement target = focusWasVariant ? (VisualElement)nextRow.Variant : nextRow.Remove;
+                    if (target != null && target.enabledSelf)
+                    {
+                        target.Focus();
+                        return;
+                    }
+                }
+            }
+            if (browser.enabledSelf) browser.Focus();
         }
 
         private void SyncBrowserSelectionFromSelectedAssets()
@@ -1089,6 +1254,7 @@ namespace Example.AssetExplorer
             {
                 suppressSelectionNotifications = false;
             }
+            RefreshBrowserRows();
         }
 
         private void SetListControlsEnabled(bool enabled)
@@ -1102,6 +1268,12 @@ namespace Example.AssetExplorer
             if (sortField != null) sortField.SetEnabled(enabled);
             if (compactViewToggle != null) compactViewToggle.SetEnabled(enabled);
             if (applySettingsButton != null) applySettingsButton.SetEnabled(enabled);
+        }
+
+        private static string FormatSizeSummary(long knownBytes, bool sizesUnknown)
+        {
+            if (knownBytes == 0 && sizesUnknown) return "size unknown";
+            return FormatSize(knownBytes) + (sizesUnknown ? " known; some sizes unknown" : "");
         }
 
         private static string FormatSize(long bytes)
@@ -1137,9 +1309,7 @@ namespace Example.AssetExplorer
             else if (item.IsPreparing) row.Files.text = "Resolving selected files...";
             else if (item.Prepared != null)
             {
-                string sizeText = item.KnownBytes == 0 && item.SizesUnknown ? "size unknown" : FormatSize(item.KnownBytes);
-                row.Files.text = item.FileCount + (item.FileCount == 1 ? " file; " : " files; ") + sizeText +
-                    (item.SizesUnknown && item.KnownBytes > 0 ? " known; some sizes unknown" : "");
+                row.Files.text = item.FileCount + (item.FileCount == 1 ? " file; " : " files; ") + FormatSizeSummary(item.KnownBytes, item.SizesUnknown);
             }
             else row.Files.text = "No resolved file set.";
             if (item.Outcome != BatchImportOutcome.Pending && !string.IsNullOrEmpty(item.Result)) row.Reason.text = item.Result;
@@ -1195,6 +1365,8 @@ namespace Example.AssetExplorer
 
         private async Task RunBatchImportAsync(BatchImport batch, CancellationToken token)
         {
+            if (CancelPendingSearchForImport() && statusLabel != null)
+                statusLabel.text = "Pending search canceled when batch import started.";
             try
             {
                 var summary = await batch.ImportAsync(importDestination, importRecordStore, token, (item, progress) =>
@@ -1217,6 +1389,15 @@ namespace Example.AssetExplorer
                 if (batchStatusLabel != null) batchStatusLabel.text = text;
                 if (statusLabel != null) statusLabel.text = text;
                 UpdateBatchControls(batch);
+            }
+            finally
+            {
+                if (this != null && detailPane != null && ReferenceEquals(currentBatch, batch) && browser != null && browser.enabledSelf)
+                {
+                    var focused = browser.focusController?.focusedElement as VisualElement;
+                    if (focused == null || ReferenceEquals(focused, batchImportButton) || ReferenceEquals(focused, batchCancelButton))
+                        browser.Focus();
+                }
             }
         }
 

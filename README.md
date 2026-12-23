@@ -8,7 +8,7 @@
 Asset Nexus is a Unity Editor asset catalog for local files, Poly Haven, and hosted JSON catalogs. It combines a Unity browser, explicit import review, project-local annotations, and an optional loopback-only Rust service with a React admin panel.
 
 > [!NOTE]
-> The package and UI retain the existing provisional identity **Asset Explorer MVP**, `com.example.asset-explorer`, and `Example.AssetExplorer`. Unity `6000.6.0f1` and the documented local checks are verified host evidence; the Unity `6000.0` minimum-version matrix and live Poly Haven compatibility remain unverified.
+> The package and UI retain the existing provisional identity **Asset Explorer MVP**, `com.example.asset-explorer`, and `Example.AssetExplorer`. Unity `6000.6.0f1` and the documented local checks are verified host evidence. The package minimum is Unity **6000.6** (tested on 6000.6.0f1; older versions are unsupported and were not tested; the former 6000.0 matrix, B4, was dropped by user decision on 2026-12-23). Live Poly Haven compatibility is verified only for the API snapshot in the B3 record.
 
 ## What you can do
 
@@ -42,7 +42,7 @@ The Unity GIF shows an Asset Explorer search, review of the five-file Aegis arti
 
 **Prerequisites**
 
-- Unity `6000.6.0f1` for the recorded development setup
+- Unity `6000.6` or newer (tested on `6000.6.0f1`; older versions are not supported and were not tested) for the recorded development setup
 - A Unity 6 project
 - Git
 
@@ -184,12 +184,12 @@ The Rust and React components are optional. Unity curation remains project-local
 
 Fresh local checks on Windows recorded:
 
-- Unity `6000.6.0f1`: full `Example.AssetExplorer.Editor.Tests` passed `214/214` in the latest recorded companion-bundle run.
+- Unity `6000.6.0f1`: full `Example.AssetExplorer.Editor.Tests` passed `326/326` in the latest recorded B3 run (`TestResults/bulk-release/b3/final-full-editmode.xml`).
 - Rust: locked fmt, clippy, build, and test gates passed; the latest recorded run passed `102` tests.
 - Admin: typecheck, lint, build, unit, agent-contract, capture, and Playwright e2e gates passed; the latest recorded Playwright run passed `46` tests.
 - Live loopback Unity smoke: a Rust-hosted textured OBJ/FBX bundle workflow passed `49/49` checks.
 
-These results verify the local host and deterministic fixtures only. They do not certify Unity `6000.0`, other operating systems, live Poly Haven, or public package release readiness.
+These results verify the local host and deterministic fixtures only. They do not certify Unity versions older than 6000.6 (unsupported and untested; B4 6000.0 matrix was dropped by user decision), other operating systems, live Poly Haven beyond the recorded 2026-12-23 snapshot, or public package release readiness.
 
 Commands and evidence are maintained in [Testing.md](Docs/Testing.md), [CurrentState.md](Docs/CurrentState.md), and [DeliveryPlan.md](Docs/DeliveryPlan.md).
 

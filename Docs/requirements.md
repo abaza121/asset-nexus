@@ -49,7 +49,7 @@ FR-01 is directly aligned with the confirmed product intent. FR-02 through FR-10
 | ID | Proposed target | Acceptance / limit |
 |---|---|---|
 | NFR-01 | Editor-only distribution | Package assembly includes Editor only; no runtime dependency on explorer types |
-| NFR-02 | Reproducible compatibility | Verify 6000.6.0f1 workbench first; separately test 6000.0 before advertising the manifest's minimum |
+| NFR-02 | Reproducible compatibility | Package minimum is Unity **6000.6**, tested on **6000.6.0f1**; older versions are not supported and were not tested. The former 6000.0 minimum-version matrix (B4) was closed by user decision on 2026-12-23, not by a test. |
 | NFR-03 | Bounded network use | Preserve 5 MiB JSON, 2 MiB thumbnails, 150 MiB remote asset limits, counted during streaming; reject redirects and URL credentials |
 | NFR-04 | Responsive interaction | Proposed benchmark: warm local search of 10,000 supported files, 250-result cap, p95 under 1 second; cancellation visible within 500 ms; measure on recorded hardware over 20 runs |
 | NFR-05 | Recoverable persistence | Proposed: interrupted/malformed writes preserve a recoverable previous document; failure is visible; no silent loss of curated data |
@@ -61,7 +61,7 @@ NFR-04, NFR-05, and NFR-06 are design goals, not achieved benchmarks. Prepared h
 ## Constraints and assumptions
 
 - Preserve the UPM package/workbench separation and the existing C# namespace/package identifiers until a deliberate migration.
-- The package declares Unity `6000.0`, Newtonsoft `3.2.1`; the workbench records Unity `6000.6.0f1`, Pipeline `1.0.0`, Test Framework `1.8.0`, and resolves Newtonsoft `3.2.2`. Minimum-version and cross-platform compatibility are unverified; current-host import execution is recorded separately.
+- The package declares Unity `6000.6` and Newtonsoft `3.2.1`; the workbench records Unity `6000.6.0f1`, Pipeline `1.0.0`, Test Framework `1.8.0`, and resolves Newtonsoft `3.2.2`. Tested on Unity `6000.6.0f1`; older Unity versions are not supported and were not tested (B4 6000.0 matrix closed by user decision on 2026-12-23, not by a test). Cross-platform compatibility remains unverified; current-host import execution is recorded separately.
 - Assume single-user, single-writer project-local curation; public unauthenticated remote catalogs; no required backend, account, database, or paid service.
 - Treat license metadata as provider-supplied evidence. Unknown is not permission; annotation status `approved` is a user workflow value, not license validation.
 - Local IDs depend on absolute path; hosted provider IDs depend on exact manifest URL. Both constrain portability and future migration.

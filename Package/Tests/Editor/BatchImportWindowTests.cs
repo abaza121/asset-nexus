@@ -204,7 +204,7 @@ namespace Example.AssetExplorer.Tests
             Assert.That(import, Is.Not.Null);
             await WaitUntil(() => import.enabledSelf);
             Assert.That(details.Q<DropdownField>("importVariant").index, Is.EqualTo(0));
-            Assert.That(details.Q<Label>("importFileSet").text, Does.Contain("1 files"));
+            Assert.That(details.Q<Label>("importFileSet").text, Does.Contain("1 file;"));
         }
 
         [Test]
@@ -311,8 +311,12 @@ namespace Example.AssetExplorer.Tests
             SetAssets(new List<CatalogAsset> { readyA, blocked, readyB });
             Select(0, 1, 2);
             await WaitUntil(() => details.Q<Button>("batchImportButton").enabledSelf);
-            Submit(details.Q<Button>("batchImportButton"));
+            var batchImportFocus = details.Q<Button>("batchImportButton");
+            batchImportFocus.Focus();
+            Submit(batchImportFocus);
             await WaitUntil(() => details.Q<Label>("batchStatus").text.StartsWith("Batch finished:"));
+            await Task.Delay(60);
+            Assert.That(panel.rootVisualElement.focusController.focusedElement, Is.Not.Null, "Focus must move somewhere sensible after a batch import finishes.");
 
             Assert.That(details.Q<Label>("batchStatus").text, Does.Contain("Imported 2").And.Contain("failed 0").And.Contain("skipped 1").And.Contain("cancelled 0"));
             Assert.That(details.Q<Label>("batchSummary").text, Does.Contain("Imported 2").And.Contain("skipped 1"));
@@ -411,6 +415,9 @@ namespace Example.AssetExplorer.Tests
 
             Submit(rows[2].Q<Button>("batchRemove"));
 
+            var focusedAfterRemove = details.focusController.focusedElement as VisualElement;
+            Assert.That(focusedAfterRemove, Is.Not.Null, "Focus must move to a sensible control after removing a batch row.");
+            Assert.That(details.panel != null && focusedAfterRemove.panel == details.panel, Is.True, "Focus must remain in the window after removing a batch row.");
             Assert.That(details.Query<VisualElement>("batchRow").ToList().Count, Is.EqualTo(2));
             Assert.That(Get(window, "currentBatch"), Is.SameAs(batch), "Removing a row must not rebuild the batch.");
             Assert.That(batch.Items.Count, Is.EqualTo(2));
@@ -591,7 +598,83 @@ namespace Example.AssetExplorer.Tests
             await WaitForNoNewJobs();
         }
 
+        [Test]
+        public async Task PendingSearchIsCanceledWhenBatchImportStarts()
+        {
+            string first = Obj("first");
+            string second = Obj("second");
+            var provider = new PendingSearchProvider();
+            var service = new CatalogService();
+            service.Providers.Add(provider);
+            Set("service", service);
+            SetAssets(new List<CatalogAsset> { LocalAsset("a", "A", first), LocalAsset("b", "B", second) });
+            Set("queryField", new TextField { value = "anything" });
+            var refresh = (Task)typeof(AssetExplorerWindow).GetMethod("RefreshAsync", Fields)
+                .Invoke(window, new object[] { false });
+            Assert.That(provider.Token.CanBeCanceled, Is.True);
+
+            Select(0, 1);
+            await WaitUntil(() => details.Q<Button>("batchImportButton").enabledSelf);
+            Submit(details.Q<Button>("batchImportButton"));
+
+            Assert.That(provider.Token.IsCancellationRequested, Is.True, "Starting a batch import must cancel a pending search.");
+            Assert.That(((Label)Get(window, "statusLabel")).text, Does.Contain("search canceled").IgnoreCase);
+            await WaitUntil(() => details.Q<Label>("batchStatus").text.StartsWith("Batch finished:"));
+            Assert.That(details.Q<Label>("batchStatus").text, Does.Contain("Imported 2"));
+            await refresh;
+            Assert.That(details.Q<Button>("batchImportButton"), Is.Not.Null, "The canceled search must not rebuild the batch details.");
+            Assert.That(Directory.GetFiles(Path.Combine(Directory.GetCurrentDirectory(), destination), "*.obj").Length, Is.EqualTo(2));
+            await WaitForNoNewJobs();
+        }
+
+        [Test]
+        public async Task PendingSearchIsCanceledWhenSingleAssetImportStarts()
+        {
+            string path = Obj("single");
+            var provider = new PendingSearchProvider();
+            var service = new CatalogService();
+            service.Providers.Add(provider);
+            Set("service", service);
+            SetAssets(new List<CatalogAsset> { LocalAsset("single", "Single", path) });
+            Set("queryField", new TextField { value = "anything" });
+            var refresh = (Task)typeof(AssetExplorerWindow).GetMethod("RefreshAsync", Fields)
+                .Invoke(window, new object[] { false });
+            Assert.That(provider.Token.CanBeCanceled, Is.True);
+
+            Select(0);
+            var import = details.Q<Button>("importSelectedAsset");
+            await WaitUntil(() => import.enabledSelf);
+            Submit(import);
+
+            Assert.That(provider.Token.IsCancellationRequested, Is.True, "Starting a single import must cancel a pending search.");
+            Assert.That(((Label)Get(window, "statusLabel")).text, Does.Contain("search canceled").IgnoreCase);
+            await WaitUntil(() => details.Q<Label>("importStatus").text.StartsWith("Imported 1 file:"));
+            await refresh;
+            Assert.That(details.Q<Button>("importSelectedAsset"), Is.Not.Null, "The canceled search must not rebuild the import details.");
+            Assert.That(Directory.GetFiles(Path.Combine(Directory.GetCurrentDirectory(), destination), "*.obj").Length, Is.EqualTo(1));
+            await WaitForNoNewJobs();
+        }
+
         private sealed class PanelWindow : EditorWindow { }
+
+        private sealed class PendingSearchProvider : IAssetCatalogProvider
+        {
+            public string Id => "pending";
+            public string DisplayName => "Pending search fixture";
+            public CancellationToken Token;
+            private readonly TaskCompletionSource<IReadOnlyList<CatalogAsset>> completion =
+                new TaskCompletionSource<IReadOnlyList<CatalogAsset>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public async Task<IReadOnlyList<CatalogAsset>> SearchAsync(AssetSearchQuery query, CancellationToken ct)
+            {
+                Token = ct;
+                using (ct.Register(() => completion.TrySetCanceled(ct)))
+                    return await completion.Task.ConfigureAwait(false);
+            }
+
+            public Task<CatalogAsset> GetAssetAsync(string id, CancellationToken ct) => throw new NotSupportedException();
+            public Task<IReadOnlyList<AssetVariant>> GetVariantsAsync(string id, CancellationToken ct) => throw new NotSupportedException();
+        }
 
         private sealed class VariantProvider : IAssetCatalogProvider
         {

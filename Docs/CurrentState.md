@@ -1,8 +1,14 @@
-# Current state (baseline 2026-11-14; latest delivery 2026-12-18)
+# Current state (baseline 2026-11-14; latest delivery 2026-12-23)
+
+Current minimum Unity policy (2026-12-23 user decision): the package minimum is Unity **6000.6**, tested on **6000.6.0f1**; older versions are not supported and were not tested. The former Unity 6000.0 minimum-version matrix (B4) was closed by this decision, not by a test; the Unity 6000.0 install attempt stopped at elevation and nothing was installed or removed (details in [Testing](Testing.md)). Dated sections below retain their historical wording.
 
 This is a filesystem and source inspection, not a successful Unity build or runtime assessment. This documentation task edited Markdown only. Concurrent workspace activity changed host manifests, generated package metadata, and removed a bootstrap helper; those changes were preserved and the final state is described below.
 
 **Subsequent implementation:** selected-asset import controls and EditMode tests were added later on 2026-11-14. The historical inventory below remains the documentation baseline; use the [selected-asset import record](log-2026-11-14-selected-asset-import.md) for new compilation, test and smoke evidence.
+
+## B3 window, paged catalog, Poly Haven and CLI verification (2026-12-23)
+
+Lane B3 completed on Unity `6000.6.0f1`: paged catalogs, Light/Dark narrow visual checks, keyboard-only journeys, live Poly Haven and CLI refusals work with the review fixes recorded in [Testing](Testing.md); no B3 product defect remains open. The remaining release gate is R1 naming/license decisions (B4 was dropped by user decision, not tested); exact counts, screenshots and local evidence filenames are in [Testing](Testing.md).
 
 ## Rust-to-Unity model import, recovery, CLI and UX delivery (2026-12-17)
 
@@ -93,7 +99,7 @@ Root README and AGENTS.md are added by this documentation session. No prior AGEN
 
 | Evidence | Observation |
 |---|---|
-| [Package manifest](../Package/package.json) | `com.example.asset-explorer`, display `Asset Explorer MVP`, version `0.1.0`, Unity `6000.0`, Newtonsoft `3.2.1` |
+| [Package manifest](../Package/package.json) | `com.example.asset-explorer`, display `Asset Explorer MVP`, version `0.1.0`, Unity `6000.6` (tested on `6000.6.0f1`; older versions unsupported/untested), Newtonsoft `3.2.1` |
 | [Assembly](../Package/Editor/Example.AssetExplorer.Editor.asmdef) | `Example.AssetExplorer.Editor`, Editor only, references `Unity.Newtonsoft.Json` |
 | [Host version](../NexusWorkbench/ProjectSettings/ProjectVersion.txt) | `6000.6.0f1` |
 | [Host manifest](../NexusWorkbench/Packages/manifest.json) | Pipeline `1.0.0`, Test Framework `1.8.0`, URP `17.6.0`; explorer references `file:../../Package` |

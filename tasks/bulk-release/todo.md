@@ -69,15 +69,15 @@ A4 evidence (2026-12-23, logs and screenshots in `TestResults/bulk-release/a4/`)
 - [x] Selecting one asset behaves as before. Selection survives search, sort and view changes where the assets are still listed. Unity gates pass. (`CatalogRefreshTests` 10/10 in `review-catalog.xml`, `review-batch.xml` 20/20; clean full assembly `review-full-editmode.xml` 316/316, 0 failed/skipped; earlier `.meta` race run recorded as `review-full-meta-race.xml`.)
 
 ### B3 Window, Poly Haven and CLI checks
-- [ ] Light and Dark themes, list and compact views, and the batch view have screenshots that were inspected for contrast, clipping and layout.
-- [ ] Search, select, choose variant, import and cancel work with the keyboard only, with visible focus.
-- [ ] Live Poly Haven list, detail, variants and one small authorized import into a disposable folder are recorded with the date.
-- [ ] CLI refusals are run for remote-disabled, unresolved dependency and unprepared bundle imports.
-- [ ] Defects found are fixed with tests, or listed as open.
+- [x] Light and Dark themes, list and compact views, and the batch view have screenshots that were inspected for contrast, clipping and layout. (28 screenshots `TestResults/bulk-release/b3/b3-*.png`, re-captured and re-inspected after review fixes in `visual-dark-v2.json`, `visual-light-v2.json`; B2 batch view plus list/compact/details/annotations/provider-settings/multi-selection at normal and narrow widths; fixed compact-row rebuild, fixed high-contrast selection palette/focus border verified ≥4.5:1 in both themes, wrapping toolbar and narrow description wrapping.)
+- [x] Search, select, choose variant, import and cancel work with the keyboard only, with visible focus. (Real OS key events in live Editor `keyb-01..15.png`, annotation focus/save `keyb-13..15.png` refreshed; fixed pending-search cancel on import start, focus transfers around import/cancel/batch removal, multiline annotation Tab handling (real Tab moves focus, synthetic tab character consumed), and detail-pane auto-scroll for focused annotation fields; window activation/focus and state inspection used `script eval`; `KeyboardFixture.cs`/`KeyboardInspect.cs`.)
+- [x] Live Poly Haven list, detail, variants and one small authorized import into a disposable folder are recorded with the date. (2026-12-23: 2405 assets/522 models, `polyhaven:Barrel_01` 304 variants, `fbx/1k/fbx` 5 files/4,024,268 bytes, remote gate then opt-in import with 1 provenance record; `TestResults/bulk-release/b3/polyhaven-live-result.json`.)
+- [x] CLI refusals are run for remote-disabled, unresolved dependency and unprepared bundle imports. (`cli-refusals-result.json`: remote-disabled, unresolved hosted legacy dependency, unprepared local bundle missing MTL and hosted bundle missing companion all exit 6 with clear messages and unchanged imports/catalog/staging; sample compiled under Pipeline 1.0.0 with no constructor mismatch and was removed/recompiled clean.)
+- [x] Defects found are fixed with tests, or listed as open. (Fixed with regressions: pending-search cancellation on import start, compact view rebuild, selection visibility/contrast and wrapping toolbar, description wrapping, readable sizes/singular wording, import/cancel/removal focus transitions, multiline annotation Tab navigation and detail-pane focus scroll; no product defect remained open. Real Server paged catalog check also passed: 520 assets/3 pages, archive absent after Refresh, 3-asset batch import with provenance. Review-fix focused runs: `ExplorerWindowTests` 9/9, `SelectedAssetImportTests` 18/18, `BatchImportWindowTests` 14/14, `BundleWindowLifecycleTests` 9/9; final clean full suite **326/326** in `final-full-editmode.xml`, transient `.meta` race `final-full-editmode-meta-race.xml` 323/326, earlier pre-review clean `final-full-editmode-prefix.xml` 323/323.)
 
-### B4 Unity 6000.0 minimum version
-- [ ] The latest Unity 6000.0 release is installed (Editor only) and the package compiles in a disposable host with the test suite run and counted.
-- [ ] Incompatibilities are fixed without breaking 6000.6, or the declared minimum is changed to a version that was tested, with the coordinator's agreement.
+### B4 Unity 6000.0 minimum version — DROPPED (user decision 2026-12-23)
+- [ ] **Dropped, not tested:** the Unity 6000.0 matrix was cancelled by the user on 2026-12-23 and the package minimum was raised to Unity **6000.6** (tested on 6000.6.0f1; older versions are not supported and were not tested). Installation of Unity 6000.0 was stopped; do not tick this as passed.
+- [ ] **Dropped, not tested:** no Unity 6000.0 incompatibility work is planned; the minimum-version gate is closed by the 2026-12-23 user decision, not by execution evidence.
 
 ## Finish
 

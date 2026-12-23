@@ -52,6 +52,101 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
+        public void DetailsDescriptionWrapsInsteadOfClipping()
+        {
+            const string description = "A long fixture description that must wrap inside a narrow details pane instead of being clipped at the right edge of the window.";
+            var asset = new CatalogAsset
+            {
+                ProviderId = "fixture", AssetId = "wrap", Name = "Wrap fixture", Description = description,
+                Variants = new List<AssetVariant> { new AssetVariant { Id = "original", LocalPath = sourcePath } }
+            };
+            Select(asset);
+            var label = details.Query<Label>().ToList().First(item => item.text == description);
+            Assert.That(label.style.whiteSpace.value, Is.EqualTo(WhiteSpace.Normal));
+        }
+
+        [Test]
+        public async Task MultilineAnnotationFieldsHandleTabShiftTabAndEntryWithoutInsertingTabs()
+        {
+            var host = ScriptableObject.CreateInstance<TestPanelWindow>();
+            try
+            {
+                host.ShowUtility();
+                host.rootVisualElement.Add(details);
+                Select(Asset(new AssetVariant { Id = "original", LocalPath = sourcePath }));
+                var multilineFields = details.Query<TextField>().ToList().Where(field => field.multiline).ToList();
+                Assert.That(multilineFields.Count, Is.EqualTo(2));
+                var metadata = multilineFields[0];
+                var newComment = multilineFields[1];
+                var save = details.Query<Button>().ToList().Single(button => button.text == "Save tags, status and metadata");
+                var addComment = details.Query<Button>().ToList().Single(button => button.text == "Add comment");
+
+                // Tab inside metadata: the first event moves focus, the synthetic tab character is swallowed.
+                metadata.Focus();
+                await Task.Delay(50);
+                SendSyntheticTab(metadata, false);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(save), "Tab must move from metadata to Save.");
+                SendSyntheticTabCharacter(metadata, false);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(save));
+                Assert.That(metadata.value, Does.Not.Contain("\t"));
+
+                // Shift+Tab inside metadata moves backward.
+                metadata.Focus();
+                await Task.Delay(50);
+                SendSyntheticTab(metadata, true);
+                var status = details.Query<DropdownField>().ToList().Single(field => field.label == "Review status");
+                Assert.That(details.focusController.focusedElement, Is.SameAs(status), "Shift+Tab must move from metadata to Review status.");
+                SendSyntheticTabCharacter(metadata, true);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(status));
+                Assert.That(metadata.value, Does.Not.Contain("\t"));
+
+                // Entering the field by Tab: focus arrives on the field, then Unity sends the synthetic tab character.
+                metadata.Focus();
+                await Task.Delay(50);
+                SendSyntheticTabCharacter(metadata, false);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(metadata), "The synthetic tab character must not move focus back out of the freshly entered field.");
+                Assert.That(metadata.value, Does.Not.Contain("\t"));
+
+                // The comment box uses the same two-event handling forward and backward.
+                newComment.Focus();
+                await Task.Delay(50);
+                SendSyntheticTab(newComment, false);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(addComment));
+                SendSyntheticTabCharacter(newComment, false);
+                Assert.That(newComment.value, Does.Not.Contain("\t"));
+                newComment.Focus();
+                await Task.Delay(50);
+                SendSyntheticTab(newComment, true);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(save));
+                Assert.That(newComment.value, Does.Not.Contain("\t"));
+            }
+            finally { host.Close(); }
+        }
+
+        [Test]
+        public async Task SingleImportReviewUsesReadableSizesAndSingularFileWording()
+        {
+            const long declared = 12L * 1024 * 1024;
+            var variant = new AssetVariant { Id = "large", Format = "obj", PrimaryPath = "large.obj", DownloadUrl = "https://example.com/large.obj", SizeBytes = declared };
+            Select(Asset(variant));
+            for (int i = 0; i < 200 && details.Q<Label>("importFileSet").text.Contains("Resolving"); i++) await Task.Delay(10);
+            Assert.That(details.Q<Label>("importFileSet").text,
+                Is.EqualTo("1 file; 12 MB\nlarge.obj — 12 MB"));
+        }
+
+        private static void SendSyntheticTab(VisualElement target, bool shift)
+        {
+            using (var evt = KeyDownEvent.GetPooled('\0', KeyCode.Tab, shift ? EventModifiers.Shift : EventModifiers.None))
+                target.SendEvent(evt);
+        }
+
+        private static void SendSyntheticTabCharacter(VisualElement target, bool shift)
+        {
+            using (var evt = KeyDownEvent.GetPooled('\t', KeyCode.None, shift ? EventModifiers.Shift : EventModifiers.None))
+                target.SendEvent(evt);
+        }
+
+        [Test]
         public async Task SelectingAssetLoadsMissingVariantsWithoutAnotherClick()
         {
             var provider = new DeferredProvider();

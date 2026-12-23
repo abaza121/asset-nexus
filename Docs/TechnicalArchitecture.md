@@ -28,7 +28,7 @@ The product is an **Editor-only UPM package** in `Package/`. `NexusWorkbench/` i
 
 Keep C#, UI Toolkit, `HttpClient`, Newtonsoft JSON, and project-local JSON for this scope. These choices already exist and keep setup small. SQLite, parallel catalog aggregation, authenticated adapters, and a persistent index are future options requiring measured need and migration design.
 
-The manifest declares Unity 6000.0 and Newtonsoft 3.2.1. The workbench records Unity 6000.6.0f1, Pipeline 1.0.0, Test Framework 1.8.0, and resolves Newtonsoft 3.2.2. Its explorer dependency was added by concurrent workspace activity using an absolute local path. Validate the current host first, then a clean minimum-version project; do not infer backward compatibility. See [packaging research](Research-01-UnityPackaging.md).
+The manifest declares Unity 6000.6 and Newtonsoft 3.2.1. The workbench records Unity 6000.6.0f1, Pipeline 1.0.0, Test Framework 1.8.0, and resolves Newtonsoft 3.2.2. The package minimum is **6000.6**, tested on **6000.6.0f1**; older versions are not supported and were not tested. The former 6000.0 minimum-version matrix (B4) was closed by user decision on 2026-12-23, not by a test. Its explorer dependency was added by concurrent workspace activity using an absolute local path. See [packaging research](Research-01-UnityPackaging.md).
 
 ## Components and ownership
 

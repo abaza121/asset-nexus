@@ -121,6 +121,8 @@ namespace Example.AssetExplorer.Tests
                 Assert.That(server.Requests.Count, Is.Zero, "Selection must not download model bytes.");
                 Submit(import);
                 Assert.That(await Task.WhenAny(server.BodyStarted.Task, Task.Delay(10000)), Is.SameAs(server.BodyStarted.Task));
+                for (int i = 0; i < 200 && !details.Q<Label>("importStatus").text.Contains(" KB") && !details.Q<Label>("importStatus").text.Contains(" MB"); i++) await Task.Delay(10);
+                Assert.That(details.Q<Label>("importStatus").text, Does.StartWith("Staging 1/2:").And.Not.Contain(" bytes"));
                 Assert.That(details.Q<DropdownField>("importVariant").enabledSelf, Is.False);
                 Assert.That(details.Query<Button>().ToList().Single(b => b.text == "Refresh variants").enabledSelf, Is.False);
                 await Task.Delay(50);
@@ -132,6 +134,38 @@ namespace Example.AssetExplorer.Tests
                 Assert.That(server.Requests.ToArray(), Is.EqualTo(new[] { "/model.fbx" }));
                 if (action == "selection") Assert.That(details.Q<Label>("importFileSet"), Is.Null);
                 if (action == "cancel") Assert.That(details.Q<Label>("importStatus").text, Does.Contain("canceled"));
+            }
+        }
+
+        [Test]
+        public async Task StartingImportMovesFocusToCancelAndRestoresIt()
+        {
+            using (var server = new LoopbackCatalogFixture())
+            {
+                server.Stream("/model.obj", 2 * 1024 * 1024, chunked: true, delayMs: 100);
+                var variant = new AssetVariant { Id = "remote", Format = "obj", PrimaryPath = "model.obj", DownloadUrl = server.Url + "/model.obj" };
+                var asset = new CatalogAsset { ProviderId = "fixture", AssetId = "focus", Name = "Focus" };
+                asset.Variants.Add(variant);
+                Select(asset);
+                var import = details.Q<Button>("importSelectedAsset");
+                for (int i = 0; i < 200 && !import.enabledSelf; i++) await Task.Delay(10);
+                Assert.That(import.enabledSelf, Is.True);
+                import.Focus();
+                await Task.Delay(50);
+                Assert.That(details.focusController.focusedElement, Is.SameAs(import));
+
+                Submit(import);
+                Assert.That(await Task.WhenAny(server.BodyStarted.Task, Task.Delay(10000)), Is.SameAs(server.BodyStarted.Task));
+                await Task.Delay(80);
+                var cancel = details.Query<Button>().ToList().Single(button => button.text == "Cancel import");
+                Assert.That(details.focusController.focusedElement, Is.SameAs(cancel), "Starting an import must move keyboard focus to Cancel import while the Import button is disabled.");
+
+                Submit(cancel);
+                for (int i = 0; i < 300 && !import.enabledSelf; i++) await Task.Delay(10);
+                await Task.Delay(80);
+                Assert.That(details.Q<Label>("importStatus").text, Does.Contain("canceled"));
+                Assert.That(details.focusController.focusedElement, Is.SameAs(import), "Cancelling must return focus to the Import button.");
+                await WaitForNoNewJobs();
             }
         }
 
