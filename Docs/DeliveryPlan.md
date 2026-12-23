@@ -8,7 +8,7 @@ Updated 2026-12-23. This page lists what is done and what remains open. Commands
 - **Curation recovery (D3):** project-local annotations use schema versions, backup/recovery and corrupt-load handling.
 - **Import V1 (D4):** reviewed single-file and prepared OBJ/FBX bundle imports, remote-off gate, limits, cancellation, unique outputs, per-file provenance and ownership-aware rollback. Batch import handles up to 50 assets through the same service. Optional CLI sample shares the same prepared path.
 - **`.blend` support:** installed Blender 4.2–5.x converts a staged copy to FBX plus textures; original `.blend` stays unchanged. Provenance records conversion details and URP/Lit/Standard binding is supported. Server/Admin index and serve `.blend` with a neutral browser placeholder.
-- **Optional Rust service and React Admin:** loopback-only catalog, uploads, companion bundles, annotations/history, human review, capture jobs/worker, archive/restore/delete, paged `/catalog.json`, grid/list library, bulk add folder, bulk tag/capture/archive and the opt-in AI auto-tag tool (fake-model tests).
+- **Optional Rust service and React Admin:** loopback-only catalog, uploads, companion bundles, annotations/history, human review, capture jobs/worker, archive/restore/delete, paged `/catalog.json`, grid/list library, bulk add folder, bulk tag/capture/archive and the opt-in AI auto-tag tool (local LM Studio model by default, live run on six sample assets).
 - **CI (B1):** `.github/workflows/ci.yml` runs Server gates, Admin gates and two parallel Playwright browser shards. Shard partition is checked against `playwright test --list`.
 - **Minimum Unity decision (B4):** package minimum is Unity `6000.6`, tested on `6000.6.0f1`. Older versions are unsupported and untested. The former Unity 6000.0 matrix was dropped by user decision, not passed by a test.
 - **End-to-end journey (F1):** disposable Server handover library (206 active assets over two pages) loaded in the real Unity window; dashboard tags visible; three-asset batch import verified OBJ/FBX materials, textures and server SHA-256 provenance; archive/restore visible after Refresh; screenshot inspected; documentation and links updated.
@@ -16,7 +16,7 @@ Updated 2026-12-23. This page lists what is done and what remains open. Commands
 
 ## Open
 
-- **A5 live AI auto-tag run:** requires provider credentials and explicit approval; tests use a fake model.
+- **AI auto-tag quality:** try the local model on a larger set of real assets. Textured OBJ rendering in the browser would make colour tags useful. The Anthropic provider has had no live run.
 - **NFR-04 performance benchmark:** warm local search of 10,000 files and cancellation latency have not been measured; local scans and final import steps can still block.
 - **Unity tests in CI:** optional; needs a licensed Unity runner, matching Editor and Blender installs.
 - **`.meta` write error:** intermittent in asset-writing Unity tests. The probe showed errors only in the normal workspace folder (5 error lines in 3 runs) and none in a short-path temp copy (0 in 3 runs); cause unknown ([probe log](log-2026-12-23-meta-write-probe.md)). When it appears, rerun from a short-path copy outside the workspace.

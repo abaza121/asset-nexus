@@ -27,7 +27,7 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 
 - **Optional Rust service (`Server/`)**: loopback-only catalog, uploads, safe file/companion serving, annotations, review, suggestions, capture jobs/worker artifacts, archive/restore/delete, paged `/catalog.json` and token roles (`admin`, `agent`, `capture-worker`).
 - **React Admin (`Admin/`)**: asset library with grid/list views, archive/restore/delete, bulk add from folder, bulk tag/capture/archive, human review, browser viewer and capture worker controls.
-- **AI auto-tag tool**: opt-in command-line tool in `Admin/tools/auto-tag.ts`. It requires explicit consent, supports dry-run and asset limits, keeps the key in the environment and submits suggestions for human review. Tests use a fake model; a live provider run has not been done.
+- **AI auto-tag tool**: opt-in command-line tool in `Admin/tools/auto-tag.ts`. It uses a local model in LM Studio by default (`qwen/qwen3-vl-4b`); Anthropic is an explicit choice that needs consent to send images. It supports dry-run and asset limits, reads keys from the environment and submits suggestions for human review. Live LM Studio run on 2026-12-23: 6 of 6 sample assets tagged in 33 seconds. No live Anthropic run was done.
 - **CI (`.github/workflows/ci.yml`)**: Server gates, Admin gates and two parallel Playwright browser shard jobs (`1/2` and `2/2`). A local pre-run check compares the two shards with the full `playwright test --list`. Unity EditMode tests remain a local gate.
 - **End-to-end journey (F1)**: a disposable Server handover library (206 active assets over two pages) loaded in the real Unity window; dashboard tags were visible; three assets batch-imported with checked OBJ/FBX materials, textures and server-matching SHA-256 provenance; an additional archive/restore round trip was visible after Refresh.
 
@@ -46,7 +46,7 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 
 ## Open decisions and work
 
-- **AI auto-tag**: provider credentials and approval for a live run.
+- **AI auto-tag quality**: checked only on six simple sample assets and a few single pictures. The default model makes mistakes, and colour tags for OBJ assets describe the neutral browser render, not the real textures.
 - **Release channel**: publishing and distribution outside this repository have not been set up; the release identity, MIT license and Windows-only first platform are decided.
 - **Old Unity support**: no work is planned for Unity versions older than 6000.6; B4 is dropped.
 
