@@ -41,11 +41,13 @@ export interface EvidenceImage {
 export class AgentClientError extends Error {
   status: number;
   code: string | undefined;
-  constructor(status: number, code: string | undefined, message: string) {
+  retryAfterSeconds: number | undefined;
+  constructor(status: number, code: string | undefined, message: string, retryAfterSeconds?: number) {
     super(message);
     this.name = 'AgentClientError';
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -139,7 +141,9 @@ export class AgentClient {
         } catch {
           /* Keep the generic refusal text. */
         }
-        throw new AgentClientError(response.status, code, message);
+        const retryAfterHeader = Number(response.headers.get('retry-after') ?? NaN);
+        const retryAfterSeconds = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined;
+        throw new AgentClientError(response.status, code, message, retryAfterSeconds);
       }
       return (await response.json()) as T;
     }
@@ -187,11 +191,25 @@ export async function waitForCapture(
   const maxPolls = options.maxPolls ?? 90;
   const pollIntervalMs = options.pollIntervalMs ?? 1000;
   const wait = options.pause ?? (ms => pause(ms));
-  let job = parseAgentCapture(await client.request('/api/v1/captures/' + captureId));
+  const readJob = async (): Promise<AgentCapture> => {
+    for (;;) {
+      try {
+        return parseAgentCapture(await client.request('/api/v1/captures/' + captureId));
+      } catch (error) {
+        if (error instanceof AgentClientError && error.status === 429) {
+          const seconds = error.retryAfterSeconds ?? Math.max(1, Math.ceil(pollIntervalMs / 1000));
+          await wait(Math.max(1000, seconds * 1000));
+          continue;
+        }
+        throw error;
+      }
+    }
+  };
+  let job = await readJob();
   for (let attempts = 0; job.status === 'queued' || job.status === 'running'; attempts++) {
     if (attempts >= maxPolls) throw new Error('Capture remains pending; rerun this same intent.');
     await wait(pollIntervalMs);
-    job = parseAgentCapture(await client.request('/api/v1/captures/' + job.id));
+    job = await readJob();
   }
   return job;
 }

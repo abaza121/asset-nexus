@@ -39,7 +39,7 @@ export interface HashOptions {
   readFile?: (file: HashFile['file']) => Promise<ArrayBuffer>;
 }
 
-export async function hashFilesSequential(files: HashFile[], options: HashOptions = {}): Promise<Map<string, string>> {
+export async function hashFiles(files: HashFile[], options: HashOptions = {}): Promise<Map<string, string>> {
   const concurrency = Math.max(1, options.concurrency ?? 4);
   const maxInFlightBytes = Math.max(1, options.maxInFlightBytes ?? 16 * 1024 * 1024);
   const progressIntervalMs = options.progressIntervalMs ?? 100;

@@ -24,6 +24,7 @@ export interface AutoTagStateEntry {
 
 export interface AutoTagState {
   version: 1;
+  server: string;
   entries: Record<string, AutoTagStateEntry>;
 }
 
@@ -35,12 +36,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-export async function loadState(path: string): Promise<AutoTagState> {
+export async function loadState(path: string, server: string): Promise<AutoTagState> {
   try {
     const info = await lstat(path);
     if (info.isSymbolicLink() || !info.isFile()) throw new Error('State file must be an ordinary owned file.');
     const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
     if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.entries)) throw new Error('State file has an unsupported shape.');
+    if (typeof parsed.server !== 'string' || parsed.server === '') {
+      throw new Error('State file has no server origin; use a new state file or restore the matching one.');
+    }
+    if (parsed.server !== server) {
+      throw new Error('State file belongs to ' + parsed.server + ', not ' + server + '. Use a matching state file or a different --state-file.');
+    }
     for (const [key, value] of Object.entries(parsed.entries)) {
       if (!isRecord(value) || typeof value.assetId !== 'string' || typeof value.assetRevision !== 'string' || key !== value.assetId + ':' + value.assetRevision || !Number.isInteger(value.expectedVersion) || typeof value.captureKey !== 'string' || typeof value.suggestionKey !== 'string') {
         throw new Error('State file has an invalid entry for ' + key + '.');
@@ -48,7 +55,7 @@ export async function loadState(path: string): Promise<AutoTagState> {
     }
     return parsed as unknown as AutoTagState;
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { version: 1, entries: {} };
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { version: 1, server, entries: {} };
     throw error;
   }
 }

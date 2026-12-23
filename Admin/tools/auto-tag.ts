@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { validateAgentConnection } from '../../Server/examples/agent-client.ts';
 import { createAnthropicModel } from './anthropic-adapter.ts';
-import { runAutoTag } from './auto-tag-core.ts';
-import { DEFAULT_MODEL } from './model.ts';
+import { normalizeDestination, runAutoTag } from './auto-tag-core.ts';
+import { DEFAULT_DESTINATION, DEFAULT_MODEL } from './model.ts';
 
 const USAGE = `Usage: npm run auto-tag -- --server ORIGIN --token-file PATH [options]
 
@@ -15,17 +15,20 @@ Options:
   --limit N                 Maximum assets to select (default 10, max 100)
   --asset ID                Restrict selection to an asset id (repeatable)
   --model NAME              Model name to request (default ${DEFAULT_MODEL})
-  --state-file PATH         Resumable state file (default Admin/test-results/auto-tag-state.json)
+  --state-file PATH         Resumable state file for this server (default Admin/.auto-tag/state.json)
   --dry-run                 Print selection and summary, send nothing, create no captures
   --consent-send-images     Explicitly allow rendered screenshots to leave this computer
   --help                    Show this help
 
-Auto-tagging sends rendered screenshots to Anthropic API (api.anthropic.com) through the
-model above. It never sends asset names, paths, IDs or other identifying information.
-Claude Opus 5.6 requires 30-day data retention. Consent is never remembered.`;
+Auto-tagging sends rendered screenshots to Anthropic API through the model above. The
+destination defaults to https://api.anthropic.com unless ANTHROPIC_BASE_URL or the resolved
+credential profile overrides it; the printed summary shows it and the tool stops before
+sending if the client resolves elsewhere. It never sends asset names, paths, IDs or other
+identifying information. Claude Opus 5.6 requires 30-day data retention; retention rules for
+other models were not checked. Consent is never remembered.`;
 
 function defaultStateFile(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), '..', 'test-results', 'auto-tag-state.json');
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '.auto-tag', 'state.json');
 }
 
 function redact(message: string, token: string | undefined): string {
@@ -76,16 +79,18 @@ async function main(): Promise<void> {
     token = (await readFile(values['token-file'], 'utf8')).trim();
     validateAgentConnection(values.server, token);
     const stateFile = values['state-file'] ? resolve(values['state-file']) : defaultStateFile();
+    const destination = normalizeDestination(process.env.ANTHROPIC_BASE_URL?.trim() || DEFAULT_DESTINATION);
     const result = await runAutoTag({
       server: values.server,
       token,
       limit,
       assetIds: values.asset,
       model: values.model ?? DEFAULT_MODEL,
+      destination,
       stateFile,
       dryRun: Boolean(values['dry-run']),
       consentSendImages: Boolean(values['consent-send-images']),
-      createModel: () => createAnthropicModel(),
+      createModel: model => createAnthropicModel({ model }),
     });
     process.exitCode = result.exitCode;
   } catch (error) {

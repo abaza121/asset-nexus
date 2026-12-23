@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   groupDuplicates,
-  hashFilesSequential,
+  hashFiles,
   lookupInBatches,
   type LibraryMatch,
 } from '../src/features/library/folderDuplicates';
@@ -19,11 +19,11 @@ function fakeFile(path: string, size: number, read: () => Promise<ArrayBuffer>) 
   return { path, file: { size, arrayBuffer: read } };
 }
 
-describe('hashFilesSequential', () => {
+describe('hashFiles', () => {
   it('hashes deterministically regardless of completion order and throttles progress to about ten per second plus the final value', async () => {
     const files = [entry('a.png', 'hello'), entry('b.png', 'world')];
     const progress: { done: number; path: string }[] = [];
-    const hashes = await hashFilesSequential(files, { onProgress: (done, _total, path) => progress.push({ done, path }) });
+    const hashes = await hashFiles(files, { onProgress: (done, _total, path) => progress.push({ done, path }) });
     expect([...hashes.entries()]).toEqual([
       ['a.png', '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'],
       ['b.png', '486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7'],
@@ -36,7 +36,7 @@ describe('hashFilesSequential', () => {
         return bytesOf('content-' + index);
       }),
     );
-    const ordered = await hashFilesSequential(orderFiles);
+    const ordered = await hashFiles(orderFiles);
     expect([...ordered.keys()]).toEqual(orderFiles.map(item => item.path));
     expect(ordered.get('file-0.bin')).toMatch(/^[a-f0-9]{64}$/);
     expect(ordered.get('file-7.bin')).toMatch(/^[a-f0-9]{64}$/);
@@ -52,7 +52,7 @@ describe('hashFilesSequential', () => {
         return bytesOf('x');
       }),
     );
-    await hashFilesSequential(throttled, {
+    await hashFiles(throttled, {
       now: () => now,
       progressIntervalMs: 100,
       onProgress: done => {
@@ -93,7 +93,7 @@ describe('hashFilesSequential', () => {
         });
       })),
     );
-    const running = hashFilesSequential(files, { concurrency: 3, maxInFlightBytes: 8 });
+    const running = hashFiles(files, { concurrency: 3, maxInFlightBytes: 8 });
     const waitFor = async (predicate: () => boolean, label: string) => {
       for (let attempt = 0; attempt < 200; attempt++) {
         if (predicate()) return;
@@ -135,7 +135,7 @@ describe('hashFilesSequential', () => {
         resolvers.push(() => resolve(bytesOf('x')));
       })),
     );
-    const running = hashFilesSequential(files, { signal: controller.signal, concurrency: 2 });
+    const running = hashFiles(files, { signal: controller.signal, concurrency: 2 });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(started).toEqual(['cancel-0', 'cancel-1']);
     controller.abort();
@@ -155,7 +155,7 @@ describe('hashFilesSequential', () => {
         return bytesOf('x');
       }),
     );
-    await expect(hashFilesSequential(files, { concurrency: 1 })).rejects.toThrow('Read failed for error-1.');
+    await expect(hashFiles(files, { concurrency: 1 })).rejects.toThrow('Read failed for error-1.');
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(started).toEqual(['error-0', 'error-1']);
   });

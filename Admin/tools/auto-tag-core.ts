@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AgentClient, AgentClientError, asRecord, downloadEvidence, parseAgentAsset, parseAgentCapture, waitForCapture, type AgentAsset, type AgentCapture, type EvidenceImage } from '../../Server/examples/agent-client.ts';
 import { normalizeTagList } from '../src/features/library/bulkTags.ts';
 import { loadState, saveState, stateKey, type AutoTagState, type AutoTagStateEntry, type ValidatedTagResult } from './auto-tag-state.ts';
-import { DEFAULT_MODEL, PROVIDER_LABEL, type ModelImage, type VisionModel } from './model.ts';
+import { DEFAULT_DESTINATION, DEFAULT_MODEL, OPUS_RETENTION_MODEL, PROVIDER_LABEL, type ModelImage, type VisionModel } from './model.ts';
 
 const SUPPORTED = new Set(['obj', 'fbx', 'png', 'jpg', 'jpeg']);
 
@@ -15,7 +15,8 @@ export interface AutoTagConfig {
   stateFile: string;
   dryRun?: boolean;
   consentSendImages?: boolean;
-  createModel: () => VisionModel | Promise<VisionModel>;
+  destination?: string;
+  createModel: (model: string) => VisionModel | Promise<VisionModel>;
   output?: (line: string) => void;
   pause?: (ms: number) => Promise<void>;
   capturePollMs?: number;
@@ -30,6 +31,7 @@ export interface AutoTagResult {
   inputTokens: number;
   outputTokens: number;
   fatalStop?: string;
+  notInspected: number;
 }
 
 interface SelectedItem {
@@ -52,6 +54,11 @@ function hasControlCharacter(value: string): boolean {
     if (code >= 127 && code <= 159) return true;
   }
   return false;
+}
+
+export function normalizeDestination(value: string): string {
+  const trimmed = value.trim();
+  return trimmed ? trimmed.replace(/\/+$/, '') : DEFAULT_DESTINATION;
 }
 
 export function validateModelOutput(outcome: {
@@ -92,76 +99,46 @@ async function collectPendingSuggestions(client: AgentClient): Promise<Map<strin
   return pending;
 }
 
-async function collectCandidates(client: AgentClient, assetIds: string[] | undefined): Promise<Array<{ asset?: AgentAsset; missingId?: string; missingReason?: string }>> {
-  const candidates: Array<{ asset?: AgentAsset; missingId?: string; missingReason?: string }> = [];
-  if (assetIds && assetIds.length > 0) {
-    const seen = new Set<string>();
-    for (const id of assetIds) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      try {
-        candidates.push({ asset: parseAgentAsset(await client.request('/api/v1/assets/' + encodeURIComponent(id))) });
-      } catch (error) {
-        if (error instanceof AgentClientError && error.status === 404) candidates.push({ missingId: id, missingReason: 'Asset not found.' });
-        else throw error;
-      }
-    }
-    return candidates;
-  }
-  for (let page = 1; ; page++) {
-    const response = asRecord(await client.request('/api/v1/assets?page=' + page + '&pageSize=100'));
-    if (!Array.isArray(response.items)) throw new Error('Invalid asset page.');
-    for (const item of response.items) candidates.push({ asset: parseAgentAsset(item) });
-    if (response.items.length < 100) break;
-  }
-  return candidates;
-}
-
-async function readAnnotation(client: AgentClient, assetId: string): Promise<{ version: number; tags: string[] }> {
-  const record = asRecord(await client.request('/api/v1/assets/' + encodeURIComponent(assetId) + '/annotations'));
-  if (typeof record.version !== 'number' || !Array.isArray(record.tags)) throw new Error('Invalid annotation response.');
-  return { version: record.version, tags: record.tags.filter((tag): tag is string => typeof tag === 'string') };
-}
-
 async function selectAssets(
   client: AgentClient,
   config: AutoTagConfig,
   state: AutoTagState,
   output: (line: string) => void,
-): Promise<{ selected: SelectedItem[]; skipped: SkippedItem[] }> {
+): Promise<{ selected: SelectedItem[]; skipped: SkippedItem[]; notInspected: number }> {
   const limit = Math.max(1, Math.min(100, config.limit ?? 10));
   const pending = await collectPendingSuggestions(client);
-  const candidates = await collectCandidates(client, config.assetIds);
   const skipped: SkippedItem[] = [];
   const selectable: SelectedItem[] = [];
-  for (const candidate of candidates) {
+  let notInspected = 0;
+
+  const inspect = async (candidate: { asset?: AgentAsset; missingId?: string; missingReason?: string }): Promise<boolean> => {
     if (!candidate.asset) {
       skipped.push({ name: candidate.missingId ?? 'unknown', reason: candidate.missingReason ?? 'Asset was not found.' });
-      continue;
+      return false;
     }
     const asset = candidate.asset;
     const label = asset.name ?? asset.id;
     if (asset.archivedAt) {
       skipped.push({ name: label, reason: 'Asset is archived.' });
-      continue;
+      return false;
     }
     if (!asset.available) {
       skipped.push({ name: label, reason: 'Asset is unavailable.' });
-      continue;
+      return false;
     }
     const extension = (asset.extension ?? '').toLowerCase();
     if (!SUPPORTED.has(extension)) {
       skipped.push({ name: label, reason: 'Unsupported asset type: ' + (extension || 'unknown') + '.' });
-      continue;
+      return false;
     }
     const annotation = await readAnnotation(client, asset.id);
     if (annotation.tags.length > 0) {
       skipped.push({ name: label, reason: 'Asset already has reviewed tags.' });
-      continue;
+      return false;
     }
     if (pending.get(asset.id)?.has(asset.revision)) {
       skipped.push({ name: label, reason: 'A pending suggestion from this agent already exists for this revision.' });
-      continue;
+      return false;
     }
     const key = stateKey(asset.id, asset.revision);
     const staleKeys: string[] = [];
@@ -188,13 +165,54 @@ async function selectAssets(
     const existing = state.entries[key];
     if (existing && !resetState && existing.suggestionId) {
       skipped.push({ name: label, reason: 'The state file already records suggestion ' + existing.suggestionId + ' for this revision.' });
-      continue;
+      return false;
     }
     selectable.push({ asset, label, annotationVersion: annotation.version, resetState, staleKeys });
+    return selectable.length >= limit;
+  };
+
+  if (config.assetIds && config.assetIds.length > 0) {
+    const uniqueIds = [...new Set(config.assetIds)];
+    for (let index = 0; index < uniqueIds.length; index++) {
+      const id = uniqueIds[index];
+      let candidate: { asset?: AgentAsset; missingId?: string; missingReason?: string };
+      try {
+        candidate = { asset: parseAgentAsset(await client.request('/api/v1/assets/' + encodeURIComponent(id))) };
+      } catch (error) {
+        if (error instanceof AgentClientError && error.status === 404) candidate = { missingId: id, missingReason: 'Asset not found.' };
+        else throw error;
+      }
+      const stop = await inspect(candidate);
+      if (stop) {
+        notInspected = uniqueIds.length - index - 1;
+        break;
+      }
+    }
+  } else {
+    let inspected = 0;
+    let totalItems: number | undefined;
+    outer: for (let page = 1; ; page++) {
+      const response = asRecord(await client.request('/api/v1/assets?page=' + page + '&pageSize=100'));
+      if (!Array.isArray(response.items)) throw new Error('Invalid asset page.');
+      if (typeof response.totalItems === 'number') totalItems = response.totalItems;
+      for (const item of response.items) {
+        inspected++;
+        const stop = await inspect({ asset: parseAgentAsset(item) });
+        if (stop) {
+          notInspected = totalItems === undefined ? 0 : Math.max(0, totalItems - inspected);
+          break outer;
+        }
+      }
+      if (response.items.length < 100) break;
+    }
   }
-  const selected = selectable.slice(0, limit);
-  for (const extra of selectable.slice(limit)) skipped.push({ name: extra.label, reason: 'Asset limit reached (' + limit + ').' });
-  return { selected, skipped };
+  return { selected: selectable, skipped, notInspected };
+}
+
+async function readAnnotation(client: AgentClient, assetId: string): Promise<{ version: number; tags: string[] }> {
+  const record = asRecord(await client.request('/api/v1/assets/' + encodeURIComponent(assetId) + '/annotations'));
+  if (typeof record.version !== 'number' || !Array.isArray(record.tags)) throw new Error('Invalid annotation response.');
+  return { version: record.version, tags: record.tags.filter((tag): tag is string => typeof tag === 'string') };
 }
 
 function maxImagesForItem(state: AutoTagState, item: SelectedItem): number {
@@ -267,9 +285,10 @@ async function analyzeWithSchemaRetry(
 export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> {
   const output = config.output ?? (line => console.log(line));
   const modelName = config.model ?? DEFAULT_MODEL;
+  const destination = normalizeDestination(config.destination ?? DEFAULT_DESTINATION);
   const client = new AgentClient(config.server, config.token, { pause: config.pause });
-  const state = await loadState(config.stateFile);
-  const { selected, skipped } = await selectAssets(client, config, state, output);
+  const state = await loadState(config.stateFile, config.server);
+  const { selected, skipped, notInspected } = await selectAssets(client, config, state, output);
   let skippedCount = skipped.length;
   output('Selected assets:');
   if (selected.length === 0) output('  (none)');
@@ -277,23 +296,27 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
   output('Skipped assets:');
   if (skipped.length === 0) output('  (none)');
   else for (const item of skipped) output('  - ' + item.name + ': ' + item.reason);
+  output('Not inspected: ' + notInspected + ' assets.');
   const maxImages = selected.reduce((total, item) => total + maxImagesForItem(state, item), 0);
   output('');
   output('Before anything is sent:');
   output('Provider: ' + PROVIDER_LABEL);
+  output('Destination: ' + destination);
   output('Model: ' + modelName);
   output('Assets: ' + selected.length);
   output('Maximum images: ' + maxImages);
-  output('Rendered screenshots leave this computer and are sent to ' + PROVIDER_LABEL + '.');
-  output('Claude Opus 5.6 requires 30-day data retention.');
+  output('Rendered screenshots leave this computer and are sent to ' + PROVIDER_LABEL + ' at ' + destination + '.');
+  if (modelName === OPUS_RETENTION_MODEL) output('Claude Opus 5.6 requires 30-day data retention.');
+  else output('Data retention rules for ' + modelName + ' were not checked.');
   output('Only rendered screenshots are sent to the model; asset names, paths, IDs and other identifying information are not sent.');
+  const baseResult = { submitted: 0, skipped: skippedCount, failed: 0, inputTokens: 0, outputTokens: 0, notInspected };
   if (config.dryRun) {
     output('Dry run: nothing was sent; no captures were created and no model client was constructed.');
-    return { exitCode: 0, submitted: 0, skipped: skippedCount, failed: 0, inputTokens: 0, outputTokens: 0 };
+    return { ...baseResult, exitCode: 0 };
   }
   if (!config.consentSendImages) {
     output('Refusing to send images without --consent-send-images. Nothing was sent.');
-    return { exitCode: 2, submitted: 0, skipped: skippedCount, failed: 0, inputTokens: 0, outputTokens: 0 };
+    return { ...baseResult, exitCode: 2 };
   }
 
   const needsModel = selected.some(item => {
@@ -303,10 +326,18 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
   });
   let model: VisionModel | undefined;
   if (needsModel) {
-    model = await Promise.resolve(config.createModel());
+    model = await Promise.resolve(config.createModel(modelName));
     if (model.checkCredentials && !(await model.checkCredentials())) {
-      output('No Anthropic credential was found. Sign in with "ant auth login" or set ANTHROPIC_API_KEY.');
-      return { exitCode: 1, submitted: 0, skipped: skippedCount, failed: 0, inputTokens: 0, outputTokens: 0 };
+      output('No Anthropic credential was found. Sign in with "ant auth login" or set ANTHROPIC_API_KEY. Nothing was sent.');
+      return { ...baseResult, exitCode: 1 };
+    }
+    if (model.destination) {
+      const actualDestination = normalizeDestination(await model.destination());
+      if (actualDestination !== destination) {
+        const fatalStop = 'destination mismatch: summary announced ' + destination + ', but the model client resolves to ' + actualDestination + '.';
+        output('Stopped: ' + fatalStop + ' No captures were created and nothing was sent.');
+        return { ...baseResult, exitCode: 1, fatalStop };
+      }
     }
   }
 
@@ -315,6 +346,7 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
   let inputTokens = 0;
   let outputTokens = 0;
   let fatalStop: string | undefined = undefined;
+  let consecutiveServerErrors = 0;
   for (const item of selected) {
     if (fatalStop) {
       output('Not processed: ' + item.label + ' (' + item.asset.id + '): run stopped.');
@@ -408,8 +440,8 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
         await saveState(config.stateFile, state);
       }
       job = await waitForCapture(client, job.id, {
-        maxPolls: config.captureMaxPolls ?? 90,
-        pollIntervalMs: config.capturePollMs ?? 1000,
+        maxPolls: config.captureMaxPolls ?? 720,
+        pollIntervalMs: config.capturePollMs ?? 3000,
         pause: config.pause,
       });
     } catch (error) {
@@ -466,12 +498,22 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
     if (!outcome.ok) {
       failed++;
       output('Failed ' + item.label + ': ' + outcome.reason);
-      if (outcome.fatal) {
-        fatalStop = outcome.reason;
-        output('Stopped: ' + outcome.reason);
+      if (outcome.kind === 'server_error') {
+        consecutiveServerErrors++;
+        if (consecutiveServerErrors >= 2) {
+          fatalStop = 'Two consecutive Anthropic server errors. Last: ' + outcome.reason;
+          output('Stopped: ' + fatalStop);
+        }
+      } else {
+        consecutiveServerErrors = 0;
+        if (outcome.fatal) {
+          fatalStop = outcome.reason;
+          output('Stopped: ' + outcome.reason);
+        }
       }
       continue;
     }
+    consecutiveServerErrors = 0;
     const validation = validateModelOutput(outcome);
     if (!validation.ok) {
       failed++;
@@ -507,5 +549,5 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
   output('Output tokens: ' + outputTokens);
   output('See Anthropic pricing (prices change): https://platform.claude.com/docs/en/about-claude/pricing');
   const exitCode = fatalStop || failed > 0 ? 1 : 0;
-  return { exitCode, submitted, skipped: skippedCount, failed, inputTokens, outputTokens, fatalStop };
+  return { exitCode, submitted, skipped: skippedCount, failed, inputTokens, outputTokens, fatalStop, notInspected };
 }

@@ -1,5 +1,8 @@
 import http from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createAnthropicModel } from '../tools/anthropic-adapter';
 
 const DUMMY_SECRET = 'sk-ant-dummy-secret-do-not-log';
@@ -71,7 +74,7 @@ describe('Anthropic SDK adapter', () => {
       body: message(JSON.stringify({ tags: ['Crate', 'wood'], description: 'A wooden crate.', confidence: 0.8 }), 'end_turn', 'claude-fallback-model'),
     }));
     try {
-      const adapter = createAnthropicModel({ baseURL: mock.url });
+      const adapter = createAnthropicModel({ baseURL: mock.url, model: 'claude-custom-test' });
       expect(await adapter.checkCredentials?.()).toBe(true);
       const first = new TextEncoder().encode('first-png-bytes');
       const second = new TextEncoder().encode('second-png-bytes');
@@ -94,7 +97,7 @@ describe('Anthropic SDK adapter', () => {
       expect(String(request.headers['anthropic-beta'])).toContain('server-side-fallback-2026-07-01');
       expect(String(request.headers['anthropic-beta'])).toContain('structured-outputs-2025-12-15');
       const body = request.body;
-      expect(body.model).toBe('claude-opus-5-6');
+      expect(body.model).toBe('claude-custom-test');
       expect(body.max_tokens).toBe(16000);
       expect(body.fallbacks).toBe('default');
       expect(body.output_config).toMatchObject({ effort: 'low', format: { type: 'json_schema' } });
@@ -148,6 +151,8 @@ describe('Anthropic SDK adapter', () => {
       const result = await createAnthropicModel({ baseURL: auth.url }).analyze([{ bytes: new Uint8Array([1]) }]);
       expect(result).toMatchObject({ ok: false, kind: 'auth', fatal: true });
       if (result.ok) throw new Error('expected failure');
+      expect(result.reason).toContain('authentication_error');
+      expect(result.reason).toContain('invalid x-api-key');
       expect(result.reason).not.toContain(DUMMY_SECRET);
       expect(auth.requests).toHaveLength(1);
     } finally {
@@ -171,9 +176,80 @@ describe('Anthropic SDK adapter', () => {
       expect(result).toMatchObject({ ok: false, kind: 'rate_limit', fatal: true });
       if (result.ok) throw new Error('expected failure');
       expect(result.reason).toMatch(/rerun/i);
+      expect(result.reason).toContain('rate_limit_error');
+      expect(result.reason).toContain('rate limited');
       expect(limited.requests).toHaveLength(3);
     } finally {
       await limited.close();
+    }
+  });
+
+  it('stops on 400/404 and connection failures with type and message, while a 5xx is a retryable-for-another-asset server error', async () => {
+    for (const [status, type, apiMessage] of [[400, 'invalid_request_error', 'temperature is not supported'], [404, 'not_found_error', 'model not found']] as const) {
+      const mock = await startMock(() => ({ status, body: { type: 'error', error: { type, message: apiMessage } } }));
+      try {
+        const result = await createAnthropicModel({ baseURL: mock.url }).analyze([{ bytes: new Uint8Array([1]) }]);
+        expect(result).toMatchObject({ ok: false, kind: 'api_error', fatal: true });
+        if (result.ok) throw new Error('expected failure');
+        expect(result.reason).toContain(String(status));
+        expect(result.reason).toContain(type);
+        expect(result.reason).toContain(apiMessage);
+        expect(mock.requests).toHaveLength(1);
+      } finally {
+        await mock.close();
+      }
+    }
+    const server = await startMock(() => ({
+      status: 500,
+      headers: { 'retry-after-ms': '1' },
+      body: { type: 'error', error: { type: 'api_error', message: 'server exploded' } },
+    }));
+    try {
+      const result = await createAnthropicModel({ baseURL: server.url }).analyze([{ bytes: new Uint8Array([1]) }]);
+      expect(result).toMatchObject({ ok: false, kind: 'server_error', fatal: false });
+      if (result.ok) throw new Error('expected failure');
+      expect(result.reason).toContain('500');
+      expect(result.reason).toContain('api_error');
+      expect(result.reason).toContain('server exploded');
+      expect(server.requests).toHaveLength(3);
+    } finally {
+      await server.close();
+    }
+    const probe = http.createServer();
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>(resolve => probe.close(() => resolve()));
+    const connection = await createAnthropicModel({ baseURL: 'http://127.0.0.1:' + port }).analyze([{ bytes: new Uint8Array([1]) }]);
+    expect(connection).toMatchObject({ ok: false, kind: 'api_error', fatal: true });
+    if (connection.ok) throw new Error('expected failure');
+    expect(connection.reason).toMatch(/connection/i);
+    expect(connection.reason).not.toContain(DUMMY_SECRET);
+  }, 15000);
+
+  it('waits for lazy credential-profile resolution before reporting credentials and the destination', async () => {
+    const configDir = await mkdtemp(join(tmpdir(), 'auto-tag-profile-'));
+    await mkdir(join(configDir, 'configs'), { recursive: true });
+    await writeFile(
+      join(configDir, 'configs', 'default.json'),
+      JSON.stringify({ authentication: { type: 'user_oauth' }, base_url: 'http://127.0.0.1:9/profile-host' }),
+      'utf8',
+    );
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_TOKEN;
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_PROFILE;
+    process.env.ANTHROPIC_CONFIG_DIR = configDir;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const adapter = createAnthropicModel();
+      expect(await adapter.checkCredentials?.()).toBe(true);
+      expect(await adapter.destination?.()).toContain('127.0.0.1:9/profile-host');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      delete process.env.ANTHROPIC_CONFIG_DIR;
+      process.env.ANTHROPIC_API_KEY = DUMMY_SECRET;
+      await rm(configDir, { recursive: true, force: true });
     }
   });
 });

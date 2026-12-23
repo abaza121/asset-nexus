@@ -4,12 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { chromium } from '@playwright/test';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startService, type Service } from '../e2e/fixture.ts';
 import { startWorker } from '../e2e/agent-fixture.ts';
 import { loadState, stateKey, type AutoTagState, type AutoTagStateEntry } from '../tools/auto-tag-state.ts';
 import { runAutoTag } from '../tools/auto-tag-core.ts';
 import { createAnthropicModel } from '../tools/anthropic-adapter.ts';
+import { AgentClient, waitForCapture } from '../../Server/examples/agent-client.ts';
 import type { ModelFailure, ModelImage, ModelOutcome, ModelSuccess, VisionModel } from '../tools/model.ts';
 
 const DUMMY_SECRET = 'sk-ant-dummy-auto-tag-secret-never-log';
@@ -128,7 +129,26 @@ async function preloadState(
     captureId,
     ...extra,
   };
-  const state: AutoTagState = { version: 1, entries: { [stateKey(asset.id, asset.revision)]: entry } };
+  const state: AutoTagState = { version: 1, server: service.origin, entries: { [stateKey(asset.id, asset.revision)]: entry } };
+  const path = join(service.directory, name + '.json');
+  await writeFile(path, JSON.stringify(state, null, 2));
+  return path;
+}
+
+async function preloadStateMany(name: string, items: Array<{ asset: TestAsset; captureId: string }>): Promise<string> {
+  const entries: Record<string, AutoTagStateEntry> = {};
+  for (const item of items) {
+    const annotation = await annotationOf(item.asset.id);
+    entries[stateKey(item.asset.id, item.asset.revision)] = {
+      assetId: item.asset.id,
+      assetRevision: item.asset.revision,
+      expectedVersion: annotation.version,
+      captureKey: randomUUID(),
+      suggestionKey: randomUUID(),
+      captureId: item.captureId,
+    };
+  }
+  const state: AutoTagState = { version: 1, server: service.origin, entries };
   const path = join(service.directory, name + '.json');
   await writeFile(path, JSON.stringify(state, null, 2));
   return path;
@@ -182,8 +202,8 @@ function fakeModel(script: ModelOutcome | ((call: number, images: ModelImage[]) 
 async function runCore(
   assetIds: string[],
   stateFile: string,
-  createModel: () => VisionModel | Promise<VisionModel>,
-  options: { dryRun?: boolean; consentSendImages?: boolean; capturePollMs?: number } = {},
+  createModel: (model: string) => VisionModel | Promise<VisionModel>,
+  options: { dryRun?: boolean; consentSendImages?: boolean; capturePollMs?: number; captureMaxPolls?: number; model?: string; destination?: string; pause?: (ms: number) => Promise<void> } = {},
 ) {
   const token = allocToken().token;
   const lines: string[] = [];
@@ -192,9 +212,13 @@ async function runCore(
     token,
     assetIds,
     stateFile,
+    model: options.model,
+    destination: options.destination,
     dryRun: options.dryRun ?? false,
     consentSendImages: options.consentSendImages ?? true,
     capturePollMs: options.capturePollMs ?? 100,
+    captureMaxPolls: options.captureMaxPolls,
+    pause: options.pause,
     createModel,
     output: line => lines.push(line),
   });
@@ -292,7 +316,7 @@ beforeAll(async () => {
   }
   worker = await startWorker(service);
   const prepared = await Promise.all(
-    ['auto-b.png', 'auto-c.png', 'auto-d.png', 'auto-e.png', 'auto-f.png'].map(async name => {
+    ['auto-b.png', 'auto-c.png', 'auto-d.png', 'auto-e.png', 'auto-f.png', 'auto-g.png', 'auto-h.png'].map(async name => {
       const asset = assets.get(name)!;
       return [name, await prepareCapture(asset)] as const;
     }),
@@ -342,6 +366,8 @@ describe('auto-tag tool with a fake model and the real server', () => {
       'Submitted: 1',
       'Skipped: 0',
       'Failed: 0',
+      'Not inspected: 0 assets.',
+      'Destination: https://api.anthropic.com',
       'Input tokens: 321',
       'Output tokens: 45',
       'pricing',
@@ -353,6 +379,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     expect(stateText).not.toContain('iVBORw0KGgo');
     expect(stateText).not.toMatch(/[A-Za-z0-9+/]{200,}/);
     const state = JSON.parse(stateText) as AutoTagState;
+    expect(state.server).toBe(service.origin);
     const entry = state.entries[stateKey(asset.id, asset.revision)];
     expect(entry.validated).toEqual({ tags: ['Crate', 'Wood', 'brown'], description: 'A brown wooden crate.', confidence: 0.75 });
     expect(entry.model).toBe('claude-fallback-2');
@@ -451,6 +478,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
       versionState,
       JSON.stringify({
         version: 1,
+        server: service.origin,
         entries: {
           [stateKey(asset.id, asset.revision)]: {
             assetId: asset.id,
@@ -475,6 +503,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
       revisionState,
       JSON.stringify({
         version: 1,
+        server: service.origin,
         entries: {
           [asset.id + ':old-revision']: {
             assetId: asset.id,
@@ -551,10 +580,159 @@ describe('auto-tag tool with a fake model and the real server', () => {
     expect(result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1, skipped: 1 });
     expect(output).toContain('Stopped: Anthropic authentication failed.');
     expect(output).toContain('Not processed: auto-h.png');
-    const state = await loadState(statePath);
+    const state = await loadState(statePath, service.origin);
     expect(Object.keys(state.entries)).toEqual([stateKey(first.id, first.revision)]);
     expect(await pendingSuggestions(first.id)).toHaveLength(0);
     expect(await pendingSuggestions(second.id)).toHaveLength(0);
+  }, 60000);
+
+  it('uses a non-default model name in the summary, does not claim checked retention, and passes the model to the adapter factory', async () => {
+    const asset = assets.get('auto-b.png')!;
+    const statePath = await preloadState('non-default-model', asset, captureIds.get('auto-b.png')!);
+    const fake = fakeModel(failure('refusal', { reason: 'The model refused this image.' }));
+    const seenModels: string[] = [];
+    const { result, output } = await runCore([asset.id], statePath, model => {
+      seenModels.push(model);
+      return fake.model;
+    }, { model: 'claude-custom-test' });
+    expect(seenModels).toEqual(['claude-custom-test']);
+    expect(result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1 });
+    expect(output).toContain('Model: claude-custom-test');
+    expect(output).toContain('Data retention rules for claude-custom-test were not checked.');
+    expect(output).not.toContain('Claude Opus 5.6 requires 30-day data retention.');
+    expect(await pendingSuggestions(asset.id)).toHaveLength(0);
+  }, 60000);
+
+  it('stops after two consecutive Anthropic server errors and shows the API type and message', async () => {
+    const first = assets.get('auto-b.png')!;
+    const second = assets.get('auto-h.png')!;
+    const third = assets.get('auto-g.png')!;
+    const statePath = await preloadStateMany('server-error-streak', [
+      { asset: first, captureId: captureIds.get('auto-b.png')! },
+      { asset: second, captureId: captureIds.get('auto-h.png')! },
+      { asset: third, captureId: captureIds.get('auto-g.png')! },
+    ]);
+    const fake = fakeModel(failure('server_error', { reason: 'Anthropic API error (500, api_error): server exploded.' }));
+    const { result, output } = await runCore([first.id, second.id, third.id], statePath, fake.createModel);
+    expect(fake.calls).toBe(2);
+    expect(result).toMatchObject({ exitCode: 1, submitted: 0, failed: 2, skipped: 1 });
+    expect(result.fatalStop).toMatch(/two consecutive/i);
+    expect(output).toContain('api_error');
+    expect(output).toContain('server exploded');
+    expect(output).toContain('Stopped: Two consecutive Anthropic server errors.');
+    expect(output).toContain('Not processed: auto-g.png');
+    expect(await pendingSuggestions(first.id)).toHaveLength(0);
+    expect(await pendingSuggestions(second.id)).toHaveLength(0);
+    expect(await pendingSuggestions(third.id)).toHaveLength(0);
+  }, 60000);
+
+  it('stops a run when the resolved model client destination differs from the printed summary before creating captures', async () => {
+    const isolated = await startService();
+    const mock = await startMockAnthropic(() => ({
+      body: anthropicMessage(JSON.stringify({ tags: ['should-not-run'], description: 'Never sent.', confidence: 0.5 })),
+    }));
+    const configDir = join(isolated.directory, 'profile-config');
+    await mkdir(join(configDir, 'configs'), { recursive: true });
+    await writeFile(join(configDir, 'configs', 'default.json'), JSON.stringify({ authentication: { type: 'user_oauth' }, base_url: mock.url }), 'utf8');
+    const previous = {
+      key: process.env.ANTHROPIC_API_KEY,
+      authToken: process.env.ANTHROPIC_AUTH_TOKEN,
+      baseURL: process.env.ANTHROPIC_BASE_URL,
+      profile: process.env.ANTHROPIC_PROFILE,
+      configDir: process.env.ANTHROPIC_CONFIG_DIR,
+    };
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_TOKEN;
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_PROFILE;
+    process.env.ANTHROPIC_CONFIG_DIR = configDir;
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      const statePath = join(isolated.directory, 'destination-mismatch-state.json');
+      const lines: string[] = [];
+      const result = await runAutoTag({
+        server: isolated.origin,
+        token: isolated.tokens.agent,
+        assetIds: [picture.id],
+        stateFile: statePath,
+        consentSendImages: true,
+        capturePollMs: 100,
+        createModel: () => createAnthropicModel(),
+        output: line => lines.push(line),
+      });
+      const output = lines.join('\n');
+      expect(result.exitCode).toBe(1);
+      expect(result.submitted).toBe(0);
+      expect(result.fatalStop).toMatch(/destination mismatch/i);
+      expect(output).toContain('Destination: https://api.anthropic.com');
+      expect(output).toContain(mock.url);
+      expect(output).toMatch(/No captures were created and nothing was sent/i);
+      expect(mock.requests).toHaveLength(0);
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      const suggestions = await jsonFetch<{ totalItems: number }>(isolated.origin + '/api/v1/suggestions?status=pending&page=1&pageSize=100', {
+        headers: { Authorization: 'Bearer ' + isolated.tokens.admin },
+      });
+      expect(suggestions.body.totalItems).toBe(0);
+      await claimHasNoJob(isolated);
+    } finally {
+      if (previous.key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = previous.key;
+      if (previous.authToken === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
+      else process.env.ANTHROPIC_AUTH_TOKEN = previous.authToken;
+      if (previous.baseURL === undefined) delete process.env.ANTHROPIC_BASE_URL;
+      else process.env.ANTHROPIC_BASE_URL = previous.baseURL;
+      if (previous.profile === undefined) delete process.env.ANTHROPIC_PROFILE;
+      else process.env.ANTHROPIC_PROFILE = previous.profile;
+      if (previous.configDir === undefined) delete process.env.ANTHROPIC_CONFIG_DIR;
+      else process.env.ANTHROPIC_CONFIG_DIR = previous.configDir;
+      await mock.close();
+      await isolated.stop();
+    }
+  }, 60000);
+
+  it('refuses a state file from another server and a state file without a server origin', async () => {
+    const isolated = await startService();
+    try {
+      const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
+      const picture = all.find(asset => asset.name === 'picture.png')!;
+      let factories = 0;
+      const createModel = () => {
+        factories++;
+        throw new Error('Model must not be constructed.');
+      };
+      const wrongServer = join(isolated.directory, 'wrong-server-state.json');
+      await writeFile(wrongServer, JSON.stringify({ version: 1, server: 'http://127.0.0.1:1', entries: {} }));
+      await expect(
+        runAutoTag({
+          server: isolated.origin,
+          token: isolated.tokens.agent,
+          assetIds: [picture.id],
+          stateFile: wrongServer,
+          dryRun: true,
+          consentSendImages: false,
+          createModel,
+        }),
+      ).rejects.toThrow(/belongs to http:\/\/127\.0\.0\.1:1/);
+      expect(factories).toBe(0);
+      const missingServer = join(isolated.directory, 'missing-server-state.json');
+      await writeFile(missingServer, JSON.stringify({ version: 1, entries: {} }));
+      await expect(
+        runAutoTag({
+          server: isolated.origin,
+          token: isolated.tokens.agent,
+          assetIds: [picture.id],
+          stateFile: missingServer,
+          dryRun: true,
+          consentSendImages: false,
+          createModel,
+        }),
+      ).rejects.toThrow(/no server origin/i);
+      expect(factories).toBe(0);
+      await claimHasNoJob(isolated);
+    } finally {
+      await isolated.stop();
+    }
   }, 60000);
 
   it('rate limit stops the run with SDK retries and a rerun continues with the stored capture', async () => {
@@ -576,7 +754,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
         : { body: anthropicMessage(JSON.stringify({ tags: ['recovered', 'crate'], description: 'Recovered after a rerun.', confidence: 0.6 })) },
     );
     try {
-      const first = await runCore([asset.id], statePath, () => createAnthropicModel({ baseURL: mock.url }));
+      const first = await runCore([asset.id], statePath, () => createAnthropicModel({ baseURL: mock.url }), { destination: mock.url });
       expect(first.result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1 });
       expect(first.result.fatalStop).toMatch(/rate limit/i);
       expect(mock.requests).toHaveLength(3);
@@ -584,20 +762,20 @@ describe('auto-tag tool with a fake model and the real server', () => {
       expect(first.output).not.toContain(DUMMY_SECRET);
       expect(first.output).not.toContain(first.token);
       expect(await pendingSuggestions(asset.id)).toHaveLength(0);
-      const saved = await loadState(statePath);
+      const saved = await loadState(statePath, service.origin);
       const entry = saved.entries[stateKey(asset.id, asset.revision)];
       expect(entry.captureId).toBe(captureId);
       expect(entry.validated).toBeUndefined();
       expect(await readFile(statePath, 'utf8')).not.toContain(DUMMY_SECRET);
 
       mode = 'success';
-      const second = await runCore([asset.id], statePath, () => createAnthropicModel({ baseURL: mock.url }));
+      const second = await runCore([asset.id], statePath, () => createAnthropicModel({ baseURL: mock.url }), { destination: mock.url });
       expect(second.result).toMatchObject({ exitCode: 0, submitted: 1, failed: 0, inputTokens: 10, outputTokens: 5 });
       expect(mock.requests).toHaveLength(4);
       expect(second.output).not.toContain(DUMMY_SECRET);
       expect(second.output).not.toContain(second.token);
       expect(await readFile(statePath, 'utf8')).not.toContain(DUMMY_SECRET);
-      const finalState = await loadState(statePath);
+      const finalState = await loadState(statePath, service.origin);
       expect(finalState.entries[stateKey(asset.id, asset.revision)].captureId).toBe(captureId);
       expect(await pendingSuggestions(asset.id)).toHaveLength(1);
     } finally {
@@ -619,7 +797,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     const pending = await pendingSuggestions(asset.id);
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({ tags: ['saved', 'crate'], description: 'Saved crate description.', model: 'saved-model' });
-    const state = await loadState(statePath);
+    const state = await loadState(statePath, service.origin);
     const entry = state.entries[stateKey(asset.id, asset.revision)];
     expect(entry.suggestionId).toBe(pending[0].id);
 
@@ -629,7 +807,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     expect(duplicate.result).toMatchObject({ exitCode: 0, submitted: 0, skipped: 1, failed: 0 });
     expect(duplicate.output).toMatch(/pending suggestion|state file already records/i);
     expect(await pendingSuggestions(asset.id)).toHaveLength(1);
-    expect((await loadState(statePath)).entries[stateKey(asset.id, asset.revision)].suggestionId).toBe(entry.suggestionId);
+    expect((await loadState(statePath, service.origin)).entries[stateKey(asset.id, asset.revision)].suggestionId).toBe(entry.suggestionId);
   }, 60000);
 
   it('reports a change between capture and submission and starts fresh on the next run', async () => {
@@ -644,7 +822,7 @@ describe('auto-tag tool with a fake model and the real server', () => {
     expect(conflicted.result).toMatchObject({ exitCode: 1, submitted: 0, failed: 1 });
     expect(conflicted.output).toMatch(/changed before submission/i);
     expect(await pendingSuggestions(asset.id)).toHaveLength(0);
-    expect((await loadState(statePath)).entries).toEqual({});
+    expect((await loadState(statePath, service.origin)).entries).toEqual({});
 
     const freshFake = fakeModel(success({ tags: ['fresh', 'start'], description: 'Fresh start answer.' }));
     const fresh = await runCore([asset.id], statePath, freshFake.createModel);
@@ -653,10 +831,80 @@ describe('auto-tag tool with a fake model and the real server', () => {
     const pending = await pendingSuggestions(asset.id);
     expect(pending).toHaveLength(1);
     expect(pending[0].tags).toEqual(['fresh', 'start']);
-    const entry = (await loadState(statePath)).entries[stateKey(asset.id, asset.revision)];
+    const entry = (await loadState(statePath, service.origin)).entries[stateKey(asset.id, asset.revision)];
     expect(entry.captureKey).toBeTruthy();
     expect(entry.suggestionId).toBe(pending[0].id);
   }, 120000);
+
+  it('stops inspecting once the asset limit is reached and reports how many assets were not inspected', async () => {
+    const isolated = await startService();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      const png = await readFile(join(isolated.root, 'picture.png'));
+      for (let index = 0; index < 15; index++) await writeFile(join(isolated.root, 'auto-copy-' + String(index).padStart(2, '0') + '.png'), png);
+      await rescan(isolated);
+      const all = (await jsonFetch<{ items: TestAsset[]; totalItems: number }>(isolated.origin + '/api/v1/assets?page=1&pageSize=100', {
+        headers: { Authorization: 'Bearer ' + isolated.tokens.admin },
+      })).body;
+      expect(all.totalItems).toBeGreaterThan(2);
+      const statePath = join(isolated.directory, 'early-stop-state.json');
+      const lines: string[] = [];
+      let factories = 0;
+      const result = await runAutoTag({
+        server: isolated.origin,
+        token: isolated.tokens.agent,
+        limit: 2,
+        stateFile: statePath,
+        dryRun: true,
+        consentSendImages: false,
+        createModel: () => {
+          factories++;
+          throw new Error('Model must not be constructed.');
+        },
+        output: line => lines.push(line),
+      });
+      const output = lines.join('\n');
+      expect(result).toMatchObject({ exitCode: 0, submitted: 0, failed: 0, notInspected: all.totalItems - 2 });
+      expect(factories).toBe(0);
+      expect(output).toContain('Not inspected: ' + (all.totalItems - 2) + ' assets.');
+      const annotationCalls = fetchSpy.mock.calls.filter(call => String(call[0]).includes('/annotations')).length;
+      expect(annotationCalls).toBe(2);
+      await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      fetchSpy.mockRestore();
+      await isolated.stop();
+    }
+  }, 60000);
+
+  it('waits and retries when capture polling is rate limited instead of failing the asset', async () => {
+    let calls = 0;
+    const server = http.createServer((_request, response) => {
+      calls++;
+      const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+        response.writeHead(status, { 'content-type': 'application/json', ...headers });
+        response.end(JSON.stringify(body));
+      };
+      if (calls === 1) send(200, { id: 'job-1', assetRevision: 'rev-1', status: 'running' });
+      else if (calls <= 4) send(429, { error: { code: 'RATE_LIMITED', message: 'slow down' } }, { 'retry-after': '1' });
+      else send(200, { id: 'job-1', assetRevision: 'rev-1', status: 'succeeded' });
+    });
+    await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+    const port = (server.address() as { port: number }).port;
+    const waits: number[] = [];
+    const client = new AgentClient('http://127.0.0.1:' + port, 'a'.repeat(64), { pause: async ms => { waits.push(ms); } });
+    try {
+      const job = await waitForCapture(client, 'job-1', {
+        pollIntervalMs: 25,
+        pause: async ms => { waits.push(ms); },
+      });
+      expect(job.status).toBe('succeeded');
+      expect(calls).toBe(5);
+      expect(waits).toContain(25);
+      expect(waits.some(ms => ms >= 1000)).toBe(true);
+    } finally {
+      await new Promise<void>(resolveClose => server.close(() => resolveClose()));
+    }
+  });
 
   it('skips already tagged and archived assets with reasons and needs no model', async () => {
     const crate = assets.get('crate.obj')!;
@@ -689,6 +937,8 @@ describe('auto-tag CLI', () => {
       for (const option of ['--server', '--token-file', '--limit', '--asset', '--model', '--state-file', '--dry-run', '--consent-send-images', '--help']) {
         expect(help.stdout).toContain(option);
       }
+      expect(help.stdout).toContain('.auto-tag/state.json');
+      expect(await readFile(resolve('.gitignore'), 'utf8')).toContain('/.auto-tag/');
       const all = (await jsonFetch<{ items: TestAsset[] }>(isolated.origin + '/api/v1/assets?pageSize=100', { headers: { Authorization: 'Bearer ' + isolated.tokens.admin } })).body.items;
       const picture = all.find(asset => asset.name === 'picture.png')!;
       const tokenFile = join(isolated.directory, 'agent.txt');
@@ -706,6 +956,7 @@ describe('auto-tag CLI', () => {
       expect(dry.code).toBe(0);
       expect(dry.stdout).toContain('Dry run');
       expect(dry.stdout).toContain('Anthropic API');
+      expect(dry.stdout).toContain('Destination: https://api.anthropic.com');
       await expect(readFile(statePath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
 
       const noConsent = await runCli(['--server', isolated.origin, '--token-file', tokenFile, '--asset', picture.id, '--state-file', statePath], cleanEnv);
@@ -741,7 +992,7 @@ describe('auto-tag CLI', () => {
       const configDir = join(service.directory, 'cli-empty-config');
       await mkdir(configDir, { recursive: true });
       const result = await runCli(
-        ['--server', service.origin, '--token-file', token.file, '--asset', asset.id, '--state-file', statePath, '--consent-send-images', '--limit', '1'],
+        ['--server', service.origin, '--token-file', token.file, '--asset', asset.id, '--state-file', statePath, '--consent-send-images', '--limit', '1', '--model', 'claude-custom-cli'],
         {
           ANTHROPIC_API_KEY: DUMMY_SECRET,
           ANTHROPIC_AUTH_TOKEN: undefined,
@@ -754,11 +1005,17 @@ describe('auto-tag CLI', () => {
       expect(result.stdout).toContain('Submitted: 1');
       expect(result.stdout).toContain('Skipped: 0');
       expect(result.stdout).toContain('Failed: 0');
+      expect(result.stdout).toContain('Destination: ' + mock.url);
+      expect(result.stdout).not.toContain('Destination: https://api.anthropic.com');
+      expect(result.stdout).toContain('Model: claude-custom-cli');
+      expect(result.stdout).toContain('Data retention rules for claude-custom-cli were not checked.');
+      expect(result.stdout).not.toContain('Claude Opus 5.6 requires 30-day data retention.');
       expect(result.stdout).not.toContain(DUMMY_SECRET);
       expect(result.stderr).not.toContain(DUMMY_SECRET);
       expect(result.stdout).not.toContain(token.token);
       expect(mock.requests).toHaveLength(1);
       expect(mock.requests[0]).not.toContain(DUMMY_SECRET);
+      expect((JSON.parse(mock.requests[0]) as { model?: string }).model).toBe('claude-custom-cli');
       const stateText = await readFile(statePath, 'utf8');
       expect(stateText).not.toContain(DUMMY_SECRET);
       expect(stateText).not.toContain(token.token);
