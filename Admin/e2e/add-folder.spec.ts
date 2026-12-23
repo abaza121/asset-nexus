@@ -1,0 +1,430 @@
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { startService, type Service } from './fixture';
+
+let service: Service;
+test.beforeEach(async () => { service = await startService(); });
+test.afterEach(async () => { await service?.stop(); });
+
+type AssetItem = { id: string; name: string; relativePath: string; origin: string; sizeBytes: number };
+type CompanionItem = { path: string; url: string; sizeBytes: number };
+
+async function listAssets(request: APIRequestContext) {
+  const response = await request.get(service.origin + '/api/v1/assets?pageSize=100', {
+    headers: { Authorization: 'Bearer ' + service.tokens.admin },
+  });
+  expect(response.status()).toBe(200);
+  return await response.json() as { items: AssetItem[]; totalItems: number };
+}
+
+async function connect(page: Page) {
+  await page.goto(service.origin + '/admin/');
+  await page.getByLabel('Admin token', { exact: true }).fill(service.tokens.admin);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+}
+
+async function makeFolder(name: string, files: Record<string, string | Buffer>) {
+  const directory = join(service.directory, 'folders', name);
+  for (const [relative, content] of Object.entries(files)) {
+    const target = join(directory, relative);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+  return directory;
+}
+
+async function newAssets(request: APIRequestContext, known: Set<string>) {
+  return (await listAssets(request)).items.filter(asset => !known.has(asset.id));
+}
+
+function knownIds(items: AssetItem[]) {
+  return new Set(items.map(asset => asset.id));
+}
+
+test('adds a mixed nested folder from selection to result and stores relative companion paths', async ({ page, request }, info) => {
+  const woodBytes = Buffer.from('wood texture bytes');
+  const mtlBytes = Buffer.from('newmtl crate\nmap_Kd -s 1 1 1 textures/wood.png\n');
+  const objBytes = Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nmtllib crate.mtl\n');
+  const folder = await makeFolder('mixed', {
+    '.hidden/secret.png': Buffer.from('hidden'),
+    'audio/beep.wav': Buffer.from('audio bytes'),
+    'models/crate/crate.obj': objBytes,
+    'models/crate/crate.mtl': mtlBytes,
+    'models/crate/textures/wood.png': woodBytes,
+    'models/crate/textures/extra.png': Buffer.from('extra image bytes'),
+    'models/crate/empty.png': Buffer.from(''),
+    'notes/readme.txt': Buffer.from('unsupported'),
+  });
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+
+  const crateRow = dialog.getByRole('row').filter({ hasText: 'models/crate/crate.obj' });
+  await expect(crateRow).toContainText('3 files');
+  await expect(crateRow).toContainText('crate.mtl');
+  await expect(crateRow).toContainText('textures/wood.png');
+  await expect(crateRow).toContainText('From OBJ reference');
+  await expect(dialog.getByRole('row').filter({ hasText: 'models/crate/textures/extra.png' })).toContainText('IMAGE');
+  await expect(dialog.getByRole('row').filter({ hasText: 'audio/beep.wav' })).toContainText('AUDIO');
+  const skipped = dialog.getByRole('region', { name: 'Skipped files' });
+  await expect(skipped).toContainText('.hidden/secret.png');
+  await expect(skipped).toContainText('Hidden file or folder');
+  await expect(skipped).toContainText('models/crate/empty.png');
+  await expect(skipped).toContainText('Empty file');
+  await expect(skipped).toContainText('notes/readme.txt');
+  await expect(skipped).toContainText('Unsupported file type');
+  await expect(dialog.getByText(/Included: 3 · Files: 5/)).toBeVisible();
+
+  await crateRow.getByLabel('Add texture to crate.obj', { exact: true }).selectOption('textures/extra.png');
+  await expect(crateRow).toContainText('textures/extra.png');
+  await expect(crateRow).toContainText('Added manually');
+  await expect(dialog.getByRole('row').filter({ hasText: 'models/crate/textures/extra.png' })).toHaveCount(0);
+  await expect(dialog.getByText(/Included: 2 · Files: 5/)).toBeVisible();
+  await crateRow.getByRole('button', { name: 'Remove textures/extra.png from crate.obj', exact: true }).click();
+  await expect(dialog.getByRole('row').filter({ hasText: 'models/crate/textures/extra.png' })).toHaveCount(1);
+  const beepCheckbox = dialog.getByLabel('Include audio/beep.wav', { exact: true });
+  await beepCheckbox.focus();
+  await page.keyboard.press('Space');
+  await expect(beepCheckbox).not.toBeChecked();
+  await expect(dialog.getByText(/Included: 2 · Files: 4/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Upload 2 groups', exact: true })).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(beepCheckbox).toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Upload 3 groups', exact: true })).toBeVisible();
+
+  const outputDirectory = resolve('../TestResults/bulk-release/a2');
+  await mkdir(outputDirectory, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await page.screenshot({ path: join(outputDirectory, 'review-table-desktop.png') });
+  await page.setViewportSize({ width: 420, height: 1400 });
+  await page.screenshot({ path: join(outputDirectory, 'review-table-narrow.png'), fullPage: false });
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await dialog.getByRole('button', { name: 'Upload 3 groups', exact: true }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 3/ })).toBeVisible({ timeout: 15000 });
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 3 · Failed 0 · Cancelled 0/ })).toBeVisible();
+  await expect(dialog.getByRole('status').filter({ hasText: /3 files skipped during scan/ })).toBeVisible();
+  const added = await newAssets(request, known);
+  expect(added.map(asset => asset.name).sort()).toEqual(['beep.wav', 'crate.obj', 'extra.png']);
+  const crate = added.find(asset => asset.name === 'crate.obj')!;
+  expect(crate.origin).toBe('upload');
+  const companionsResponse = await request.get(service.origin + '/files/' + crate.id + '/companions');
+  expect(companionsResponse.status()).toBe(200);
+  const companions = await companionsResponse.json() as { items: CompanionItem[] };
+  expect(companions.items.map(item => item.path)).toEqual(['crate.mtl', 'textures/wood.png']);
+  expect(companions.items.map(item => item.sizeBytes)).toEqual([mtlBytes.byteLength, woodBytes.byteLength]);
+  const storedWood = await request.get(service.origin + '/files/' + crate.id + '/companions/textures/wood.png');
+  expect(storedWood.status()).toBe(200);
+  expect((await storedWood.body()).equals(woodBytes)).toBe(true);
+  const storedMtl = await request.get(service.origin + '/files/' + crate.id + '/companions/crate.mtl');
+  expect((await storedMtl.body()).equals(mtlBytes)).toBe(true);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('6 assets', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'extra.png', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'beep.wav', exact: true })).toBeVisible();
+  await info.attach('review-table-desktop', { path: join(outputDirectory, 'review-table-desktop.png'), contentType: 'image/png' });
+});
+
+test('excludes duplicates including archived ones by default and lets the user include them', async ({ page, request }) => {
+  const pictureBytes = await readFile(join(service.root, 'picture.png'));
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  const picture = before.items.find(asset => asset.name === 'picture.png')!;
+  const archive = await request.post(service.origin + '/api/v1/assets/' + picture.id + '/archive', {
+    headers: { Authorization: 'Bearer ' + service.tokens.admin, 'Idempotency-Key': crypto.randomUUID() },
+    data: {},
+  });
+  expect(archive.status()).toBe(200);
+  const folder = await makeFolder('dupes', {
+    'dup-a.png': pictureBytes,
+    'dup-b.png': pictureBytes,
+    'fresh.png': Buffer.from('fresh unique image bytes'),
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  const dupA = dialog.getByRole('row', { name: /^Include dup-a\.png\b/ });
+  const dupB = dialog.getByRole('row', { name: /^Include dup-b\.png\b/ });
+  const fresh = dialog.getByRole('row', { name: /^Include fresh\.png\b/ });
+  await expect(dupA).toContainText('In library: picture.png (archived)');
+  await expect(dupA).toContainText('excluded by default');
+  await expect(dupB).toContainText('Repeat in folder: dup-a.png');
+  await expect(dialog.getByLabel('Include dup-a.png', { exact: true })).not.toBeChecked();
+  await expect(dialog.getByLabel('Include dup-b.png', { exact: true })).not.toBeChecked();
+  await expect(fresh).toContainText('Unique');
+  await expect(dialog.getByLabel('Include fresh.png', { exact: true })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Upload 1 group', exact: true }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 1/ })).toBeVisible({ timeout: 15000 });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'fresh.png', exact: true })).toBeVisible();
+  let added = await newAssets(request, known);
+  expect(added.map(asset => asset.name)).toEqual(['fresh.png']);
+
+  const secondKnown = knownIds((await listAssets(request)).items);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const secondDialog = page.getByRole('dialog');
+  await secondDialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(secondDialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  await expect(secondDialog.getByLabel('Include fresh.png', { exact: true })).not.toBeChecked();
+  await secondDialog.getByLabel('Include dup-a.png', { exact: true }).check();
+  await secondDialog.getByRole('button', { name: 'Upload 1 group', exact: true }).click();
+  await expect(secondDialog.getByRole('status').filter({ hasText: /Added 1/ })).toBeVisible({ timeout: 15000 });
+  added = await newAssets(request, secondKnown);
+  expect(added.map(asset => asset.name)).toEqual(['dup-a.png']);
+});
+
+test('retries a busy upload with the same idempotency key', async ({ page, request }) => {
+  const folder = await makeFolder('busy', { 'one.png': Buffer.from('busy upload bytes') });
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  const keys: string[] = [];
+  const times: number[] = [];
+  let first = true;
+  await page.route('**/api/v1/assets', async route => {
+    const req = route.request();
+    if (req.method() !== 'POST' || new URL(req.url()).pathname !== '/api/v1/assets') return route.continue();
+    keys.push(req.headers()['idempotency-key'] ?? '');
+    times.push(Date.now());
+    if (first) {
+      first = false;
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'BUSY', message: 'Upload capacity is busy.', requestId: '00000000-0000-4000-8000-000000000001' } }),
+      });
+    }
+    return route.continue();
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Upload 1 group', exact: true }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 1/ })).toBeVisible({ timeout: 15000 });
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).not.toBe('');
+  expect(keys[1]).toBe(keys[0]);
+  expect(times[1] - times[0]).toBeGreaterThanOrEqual(300);
+  expect((await newAssets(request, known)).map(asset => asset.name)).toEqual(['one.png']);
+});
+
+test('shows a failed group and retries only the failure with the same key', async ({ page, request }) => {
+  const folder = await makeFolder('retry', {
+    'one.png': Buffer.from('first upload bytes'),
+    'two.png': Buffer.from('second upload bytes'),
+  });
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  const keysByFile: Record<string, string[]> = { 'one.png': [], 'two.png': [] };
+  let failedOnce = false;
+  await page.route('**/api/v1/assets', async route => {
+    const req = route.request();
+    if (req.method() !== 'POST' || new URL(req.url()).pathname !== '/api/v1/assets') return route.continue();
+    const body = req.postDataBuffer()?.toString('latin1') ?? '';
+    const key = req.headers()['idempotency-key'] ?? '';
+    if (body.includes('filename="one.png"')) keysByFile['one.png'].push(key);
+    if (body.includes('filename="two.png"')) keysByFile['two.png'].push(key);
+    if (body.includes('filename="two.png"') && !failedOnce) {
+      failedOnce = true;
+      return route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'VALIDATION_ERROR', message: 'Rejected intentionally.', requestId: '00000000-0000-4000-8000-000000000002' } }),
+      });
+    }
+    return route.continue();
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Upload 2 groups', exact: true }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 1 · Failed 1/ })).toBeVisible({ timeout: 15000 });
+  await expect(dialog.getByRole('row').filter({ hasText: 'two.png' })).toContainText('Failed: Rejected intentionally.');
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 1 · Failed 1 · Cancelled 0/ })).toBeVisible();
+  const retry = dialog.getByRole('button', { name: 'Retry failed groups (1)', exact: true });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 2 · Failed 0/ })).toBeVisible({ timeout: 15000 });
+  expect(keysByFile['one.png']).toHaveLength(1);
+  expect(keysByFile['two.png']).toHaveLength(2);
+  expect(keysByFile['two.png'][0]).toBe(keysByFile['two.png'][1]);
+  expect(keysByFile['two.png'][0]).not.toBe(keysByFile['one.png'][0]);
+  expect((await newAssets(request, known)).map(asset => asset.name).sort()).toEqual(['one.png', 'two.png']);
+});
+
+test('runs two uploads at a time and cancel stops the queue', async ({ page, request }) => {
+  const folder = await makeFolder('cancel', {
+    'a.png': Buffer.from('cancel-a'),
+    'b.png': Buffer.from('cancel-b'),
+    'c.png': Buffer.from('cancel-c'),
+    'd.png': Buffer.from('cancel-d'),
+  });
+  const before = await listAssets(request);
+  let active = 0;
+  let maxActive = 0;
+  let started = 0;
+  const releases: (() => void)[] = [];
+  await page.route('**/api/v1/assets', async route => {
+    const req = route.request();
+    if (req.method() !== 'POST' || new URL(req.url()).pathname !== '/api/v1/assets') return route.continue();
+    started++;
+    active++;
+    maxActive = Math.max(maxActive, active);
+    await new Promise<void>(resolveRelease => releases.push(resolveRelease));
+    active--;
+    await route.abort('failed').catch(() => {});
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Upload 4 groups', exact: true }).click();
+  await expect.poll(() => started).toBe(2);
+  await expect(dialog.getByRole('status').filter({ hasText: /Uploading:/ })).toBeVisible();
+  await expect(dialog.getByRole('progressbar', { name: 'Overall upload progress', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('progressbar', { name: 'Upload progress for a.png', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel uploads', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel uploads', exact: true }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 0 · Failed 0 · Cancelled 4/ })).toBeVisible();
+  expect(maxActive).toBe(2);
+  expect(started).toBe(2);
+  for (const release of releases) release();
+  await page.waitForTimeout(300);
+  expect((await listAssets(request)).totalItems).toBe(before.totalItems);
+});
+
+test('FBX suggestions need confirmation and relative texture paths reach the server intact', async ({ page, request }) => {
+  const textureBytes = Buffer.from('chair base colour texture');
+  const folder = await makeFolder('fbxprops', {
+    'props/chair.fbx': Buffer.from('fbx bytes'),
+    'props/textures/chair_base.png': textureBytes,
+  });
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  const row = dialog.getByRole('row').filter({ hasText: 'props/chair.fbx' });
+  await expect(row).toContainText('textures/chair_base.png');
+  await expect(row).toContainText('Suggested:');
+  await expect(row).toContainText('Name matches model "chair.fbx"');
+  await expect(row).toContainText('Needs confirmation before upload.');
+  const upload = dialog.getByRole('button', { name: 'Upload 1 group', exact: true });
+  await expect(upload).toBeDisabled();
+  await expect(dialog.getByRole('status').filter({ hasText: /Confirm suggested textures for 1 included group/ })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Confirm all suggested textures', exact: true }).click();
+  await expect(dialog.getByLabel('Confirm suggested textures for chair.fbx', { exact: true })).toBeChecked();
+  await expect(upload).toBeEnabled();
+  await upload.click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 1 · Failed 0/ })).toBeVisible({ timeout: 15000 });
+  const added = await newAssets(request, known);
+  expect(added.map(asset => asset.name)).toEqual(['chair.fbx']);
+  const stored = added[0];
+  const companions = await (await request.get(service.origin + '/files/' + stored.id + '/companions')).json() as { items: CompanionItem[] };
+  expect(companions.items.map(item => item.path)).toEqual(['textures/chair_base.png']);
+  expect(companions.items[0].url).toBe('files/' + stored.id + '/companions/textures/chair_base.png');
+  const fetched = await request.get(service.origin + '/files/' + stored.id + '/companions/textures/chair_base.png');
+  expect(fetched.status()).toBe(200);
+  expect((await fetched.body()).equals(textureBytes)).toBe(true);
+});
+
+test('retries an uncertain upload with the same key without adding it twice', async ({ page, request }) => {
+  const folder = await makeFolder('uncertain', { 'glitch.png': Buffer.from('uncertain upload bytes') });
+  const before = await listAssets(request);
+  const known = knownIds(before.items);
+  const keys: string[] = [];
+  let first = true;
+  await page.route('**/api/v1/assets', async route => {
+    const req = route.request();
+    if (req.method() !== 'POST' || new URL(req.url()).pathname !== '/api/v1/assets') return route.continue();
+    keys.push(req.headers()['idempotency-key'] ?? '');
+    if (first) {
+      first = false;
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Upload 1 group', exact: true }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: /Added 1 · Failed 0/ })).toBeVisible({ timeout: 15000 });
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).not.toBe('');
+  expect(keys[1]).toBe(keys[0]);
+  expect((await newAssets(request, known)).map(asset => asset.name)).toEqual(['glitch.png']);
+});
+
+test('keeps the review table bounded for a 2000-file folder', async ({ page }) => {
+  const files: Record<string, Buffer> = {};
+  for (let index = 0; index < 2000; index++) {
+    files['images/img-' + String(index).padStart(4, '0') + '.png'] = Buffer.from('content-' + index);
+  }
+  const folder = await makeFolder('many', files);
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(dialog.getByText(/Groups: 2000 · Included: 2000/)).toBeVisible();
+  await expect(dialog.getByRole('navigation', { name: 'Group pages', exact: true })).toContainText('Page 1 of 80');
+  expect(await dialog.locator('tbody tr').count()).toBe(25);
+  await dialog.getByRole('button', { name: 'Next group page', exact: true }).click();
+  await expect(dialog.getByRole('navigation', { name: 'Group pages', exact: true })).toContainText('Page 2 of 80');
+  expect(await dialog.locator('tbody tr').count()).toBe(25);
+});
+
+test('warns before closing while uploads are running and supports the keyboard', async ({ page }) => {
+  const folder = await makeFolder('keyboard', { 'slow.png': Buffer.from('slow upload bytes') });
+  let started = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolveHold => { release = resolveHold; });
+  await page.route('**/api/v1/assets', async route => {
+    const req = route.request();
+    if (req.method() !== 'POST' || new URL(req.url()).pathname !== '/api/v1/assets') return route.continue();
+    started = true;
+    await held;
+    await route.abort('failed').catch(() => {});
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Folder', { exact: true })).toBeFocused();
+  await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folder);
+  await expect(dialog.getByRole('heading', { name: 'Review folder', exact: true })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Upload 1 group', exact: true }).click();
+  await expect.poll(() => started).toBe(true);
+  let promptText = '';
+  page.once('dialog', async bounce => {
+    promptText = bounce.message();
+    await bounce.dismiss();
+  });
+  await page.keyboard.press('Escape');
+  await expect.poll(() => promptText).toContain('Uploads are still running');
+  await expect(dialog).toBeVisible();
+  page.once('dialog', async bounce => {
+    promptText = bounce.message();
+    await bounce.accept();
+  });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add folder', exact: true })).toBeFocused();
+  release();
+});

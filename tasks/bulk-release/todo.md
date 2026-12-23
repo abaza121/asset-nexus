@@ -23,12 +23,16 @@ Plan and shared contracts (K1-K3): [plan.md](plan.md). Tick a box only with evid
 A1 evidence (2026-12-23, logs in `TestResults/bulk-release/a1/`): fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed (lifecycle and migration tests in `Server/tests/lifecycle.rs` and `migration.rs`, paging in `provider.rs` and `tests/provider.rs`). Admin typecheck, lint and build exit 0; unit 15, agent contract 1, capture 8 and e2e 46 passed. `npm test` needs a built server and `Admin/dist`, so build both first on a clean checkout.
 
 ### A2 Bulk add from folder (dashboard)
-- [ ] **Add folder** reads a chosen folder with subfolders and shows a review table before any upload.
-- [ ] OBJ groups follow `mtllib` and texture references with relative paths preserved. Missing or escaping references are shown as problems.
-- [ ] FBX and `.blend` groups show suggested textures with the reason, and need confirmation. Leftover images and audio become their own assets. Unsupported and oversized files are listed as skipped, with reasons.
-- [ ] The user can change a group's textures, exclude groups, and see duplicates (K2), which are excluded by default but can be included.
-- [ ] Uploads run two at a time, retry when the server is busy, show progress per group, can be cancelled, and can retry only failures without creating duplicates.
-- [ ] Grouping has unit tests; e2e covers a mixed nested folder, a duplicate, a failure with retry, and a cancel. Gates pass.
+- [x] **Add folder** reads a chosen folder with subfolders and shows a review table before any upload.
+- [x] OBJ groups follow `mtllib` and texture references with relative paths preserved. Missing or escaping references are shown as problems.
+- [x] FBX and `.blend` groups show suggested textures with the reason, and need confirmation. Leftover images and audio become their own assets. Unsupported and oversized files are listed as skipped, with reasons.
+- [x] The user can change a group's textures, exclude groups, and see duplicates (K2), which are excluded by default but can be included.
+- [x] Uploads run two at a time, retry when the server is busy, show progress per group, can be cancelled, and can retry only failures without creating duplicates.
+- [x] Grouping has unit tests; e2e covers a mixed nested folder, a duplicate, a failure with retry, and a cancel. Gates pass.
+
+Viewer follow-up (2026-12-23): the GitHub capture timeout was confirmed to come from the always-on Canvas frame loop. The idle viewer on `crate.obj` made 180 draw calls in 3 s (59.94 fps) before and 0 draw calls in 3 s after `frameloop="demand"` with invalidation on view change, orbit and resize; the capture test took 8.2 s before and 6.7 s after locally (`test:capture` 8/8). Commit `e567e73` also adds an idle-draw e2e regression and `Admin/scripts/measure-idle-frames.ts`. Logs are under `TestResults/bulk-release/a2/viewer-fix-*.log`.
+
+A2 evidence (2026-12-23, logs and screenshots in `TestResults/bulk-release/a2/`): Server gates ran unchanged: fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed (Server source unchanged). Admin typecheck, lint and build exit 0; unit **37 passed** (15 existing + 22 new grouping/duplicate/queue tests), agent-contract **1 passed**, capture **8 passed**, e2e **56 passed / 0 failed** (46 baseline + idle viewer + 9 add-folder tests: mixed nested folder with stored relative companions, archived/repeat duplicates and include, 503 retry, failed-group retry, uncertain retry, two-at-a-time cancel, FBX confirmation and companion manifest, 2000-file bounded table, keyboard/close warning). Review-table screenshots `review-table-desktop.png` and `review-table-narrow.png` were inspected for layout and contrast. Upload timeout check: 149 MiB asset 6.47 s, 64-file 127 MiB group 5.93 s, so 60 s is reasonable. `Server/` was not modified.
 
 ### A3 Archive UI and thumbnail grid (dashboard)
 - [ ] Archive, restore and an archived view work. Delete appears only for archived uploads and needs confirmation that names the asset.

@@ -48,7 +48,7 @@ export function AddAssetDialog({api,onAdded}:{api:ApiClient;onAdded:(asset:Asset
   setPending(true);setProgress(0);setError('');setBlocked(false);
   const controller=new AbortController();abort.current=controller;
   try{
-   const asset=await api.upload(file,retained.key,controller.signal,value=>{if(mounted.current)setProgress(value);},retained.companions);
+   const asset=await api.upload(file,retained.key,controller.signal,value=>{if(mounted.current)setProgress(value);},retained.companions.map(companion=>({file:companion,path:companion.name})));
    retained=undefined;
    if(mounted.current){setFile(undefined);setCompanions([]);setOpen(false);onAdded(asset);}
   }catch(error){
