@@ -34,6 +34,7 @@ test('OBJ is visibly rendered by the shared scene with fixed camera', async ({ p
   const methods: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
+    if (request.headers()['x-asset-nexus-thumbnail'] === '1' || request.url().startsWith('blob:')) return;
     requested.push(request.url());
     methods.push(request.method());
   });
@@ -116,7 +117,7 @@ test('bounded image preview and FBX neutral fallback are honest', async ({ page,
   await expect(pngViewer).toHaveAttribute('data-warnings', JSON.stringify([]));
   await page.screenshot({ path: info.outputPath('png-preview.png'), fullPage: true });
   const requested: string[] = [];
-  page.on('request', request => requested.push(request.url()));
+  page.on('request', request => { if (request.headers()['x-asset-nexus-thumbnail'] !== '1' && !request.url().startsWith('blob:')) requested.push(request.url()); });
   const fbxAsset = items.find(a => a.extension === 'fbx')!;
   const fbxViewer = await openAsset(page, fbxAsset.id, 'ready');
   await expect(fbxViewer).toHaveAttribute('data-preset', 'model-v1');
@@ -157,7 +158,7 @@ test('uploaded FBX bundle renders declared companion texture with safe role fall
   const errors: string[] = [];
   const requested: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => requested.push(request.url()));
+  page.on('request', request => { if (request.headers()['x-asset-nexus-thumbnail'] !== '1' && !request.url().startsWith('blob:')) requested.push(request.url()); });
   const viewer = await openAsset(page, uploaded.id, 'ready');
   await expect(viewer).toHaveAttribute('data-preset', 'model-v1');
   await expect(viewer).toHaveAttribute('data-warnings', JSON.stringify([]));
@@ -200,7 +201,7 @@ test('blend assets show a neutral placeholder, download the original and disable
   const errors: string[] = [];
   const requested: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => requested.push(request.url()));
+  page.on('request', request => { if (request.headers()['x-asset-nexus-thumbnail'] !== '1' && !request.url().startsWith('blob:')) requested.push(request.url()); });
   const viewer = await openAsset(page, uploaded.id, 'placeholder');
   await expect(viewer).toHaveAttribute('data-state', 'placeholder');
   await expect(viewer).toHaveAttribute('data-preset', 'model-v1');
@@ -261,4 +262,56 @@ test('unsupported audio/TGA and missing or invalid resources show explicit error
     await expect(viewer.getByRole('status')).toContainText(entry.message);
     if (entry.name === 'unsupported.tga') await page.screenshot({ path: info.outputPath('unsupported-tga-error.png'), fullPage: true });
   }
+});
+
+test('idle viewer stops drawing until a view change, resize or orbit', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const state = { draws: 0 };
+    (window as unknown as { __idleDraws: typeof state }).__idleDraws = state;
+    for (const name of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+      const proto = (window as unknown as Record<string, { prototype: Record<string, unknown> } | undefined>)[name]?.prototype;
+      if (!proto) continue;
+      for (const method of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+        const original = proto[method];
+        if (typeof original !== 'function') continue;
+        proto[method] = function (...args: unknown[]) {
+          state.draws++;
+          return (original as (...a: unknown[]) => unknown).apply(this, args);
+        };
+      }
+    }
+  });
+  const asset = (await assetItems(request)).find(a => a.extension === 'obj')!;
+  const viewer = await openAsset(page, asset.id, 'ready');
+  const draws = () => page.evaluate(() => (window as unknown as { __idleDraws: { draws: number } }).__idleDraws.draws);
+  await page.waitForTimeout(300);
+  const idle = await draws();
+  expect(idle).toBeGreaterThan(0);
+  await page.waitForTimeout(1500);
+  expect(await draws()).toBe(idle);
+  await page.getByRole('button', { name: 'Front', exact: true }).click();
+  await expect(viewer).toHaveAttribute('data-view', 'front');
+  await expect(viewer).toHaveAttribute('data-state', 'ready');
+  await page.waitForTimeout(250);
+  const afterView = await draws();
+  expect(afterView).toBeGreaterThan(idle);
+  await page.waitForTimeout(1000);
+  expect(await draws()).toBe(afterView);
+  const box = await viewer.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width / 2 + 60, box!.y + box!.height / 2 + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(350);
+  const afterOrbit = await draws();
+  expect(afterOrbit).toBeGreaterThan(afterView);
+  await page.waitForTimeout(1000);
+  expect(await draws()).toBe(afterOrbit);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(350);
+  const afterResize = await draws();
+  expect(afterResize).toBeGreaterThan(afterOrbit);
+  await page.waitForTimeout(1000);
+  expect(await draws()).toBe(afterResize);
 });

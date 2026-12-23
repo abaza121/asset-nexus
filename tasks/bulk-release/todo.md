@@ -23,23 +23,31 @@ Plan and shared contracts (K1-K3): [plan.md](plan.md). Tick a box only with evid
 A1 evidence (2026-12-23, logs in `TestResults/bulk-release/a1/`): fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed (lifecycle and migration tests in `Server/tests/lifecycle.rs` and `migration.rs`, paging in `provider.rs` and `tests/provider.rs`). Admin typecheck, lint and build exit 0; unit 15, agent contract 1, capture 8 and e2e 46 passed. `npm test` needs a built server and `Admin/dist`, so build both first on a clean checkout.
 
 ### A2 Bulk add from folder (dashboard)
-- [ ] **Add folder** reads a chosen folder with subfolders and shows a review table before any upload.
-- [ ] OBJ groups follow `mtllib` and texture references with relative paths preserved. Missing or escaping references are shown as problems.
-- [ ] FBX and `.blend` groups show suggested textures with the reason, and need confirmation. Leftover images and audio become their own assets. Unsupported and oversized files are listed as skipped, with reasons.
-- [ ] The user can change a group's textures, exclude groups, and see duplicates (K2), which are excluded by default but can be included.
-- [ ] Uploads run two at a time, retry when the server is busy, show progress per group, can be cancelled, and can retry only failures without creating duplicates.
-- [ ] Grouping has unit tests; e2e covers a mixed nested folder, a duplicate, a failure with retry, and a cancel. Gates pass.
+- [x] **Add folder** reads a chosen folder with subfolders and shows a review table before any upload.
+- [x] OBJ groups follow `mtllib` and texture references with relative paths preserved. Missing or escaping references are shown as problems.
+- [x] FBX and `.blend` groups show suggested textures with the reason, and need confirmation. Leftover images and audio become their own assets. Unsupported and oversized files are listed as skipped, with reasons.
+- [x] The user can change a group's textures, exclude groups, and see duplicates (K2), which are excluded by default but can be included.
+- [x] Uploads run two at a time, retry when the server is busy, show progress per group, can be cancelled, and can retry only failures without creating duplicates.
+- [x] Grouping has unit tests; e2e covers a mixed nested folder, a duplicate, a failure with retry, and a cancel. Gates pass.
+
+Viewer follow-up (2026-12-23): the GitHub capture timeout was confirmed to come from the always-on Canvas frame loop. The idle viewer on `crate.obj` made 180 draw calls in 3 s (59.94 fps) before and 0 draw calls in 3 s after `frameloop="demand"` with invalidation on view change, orbit and resize; the capture test took 8.2 s before and 6.7 s after locally (`test:capture` 8/8). Commit `e567e73` also adds an idle-draw e2e regression and `Admin/scripts/measure-idle-frames.ts`. Logs are under `TestResults/bulk-release/a2/viewer-fix-*.log`.
+
+A2 evidence (2026-12-23, logs and screenshots in `TestResults/bulk-release/a2/`): Server gates ran unchanged: fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed (Server source unchanged). Admin typecheck, lint and build exit 0; unit **37 passed** (15 existing + 22 new grouping/duplicate/queue tests), agent-contract **1 passed**, capture **8 passed**, e2e **56 passed / 0 failed** (46 baseline + idle viewer + 9 add-folder tests: mixed nested folder with stored relative companions, archived/repeat duplicates and include, 503 retry, failed-group retry, uncertain retry, two-at-a-time cancel, FBX confirmation and companion manifest, 2000-file bounded table, keyboard/close warning). Review-table screenshots `review-table-desktop.png` and `review-table-narrow.png` were inspected for layout and contrast. Upload timeout check: 149 MiB asset 6.47 s, 64-file 127 MiB group 5.93 s, so 60 s is reasonable. `Server/` was not modified.
 
 ### A3 Archive UI and thumbnail grid (dashboard)
-- [ ] Archive, restore and an archived view work. Delete appears only for archived uploads and needs confirmation that names the asset.
-- [ ] The library has grid and list views, remembers the choice, and shows a placeholder when there is no thumbnail.
-- [ ] Keyboard use, focus and narrow screens work in both views. Gates pass.
+- [x] Archive, restore and an archived view work. Delete appears only for archived uploads and needs confirmation that names the asset.
+- [x] The library has grid and list views, remembers the choice, and shows a placeholder when there is no thumbnail.
+- [x] Keyboard use, focus and narrow screens work in both views. Gates pass.
+
+A3 evidence (2026-12-23, logs and screenshots in `TestResults/bulk-release/a3/`): Server gates reran unchanged: fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed (Server source unchanged). Admin typecheck, lint and build exit 0; unit **51 passed** (44 after the separate sole-model suggestion commit plus 7 thumbnail/lifecycle tests), agent-contract **1 passed**, capture **8 passed**, e2e **69 passed / 0 failed** (56 A2 baseline + sole-model Aegis browser test + 12 archive/grid tests: archive/restore with archived time and disabled capture, archived search/type/paging over 54 archived assets, cancel/confirm permanent delete with name/irrecoverable warning and Cancel focus, scanned-asset refusal, unsaved draft protection, grid default/list localStorage persistence and unavailable storage, placeholder/failed thumbnails with 3 attempts, lazy thumbnails at most 6 concurrent and offscreen deferral, keyboard selection/visible focus/live announcement, lifecycle error codes with 503 key reuse and 409 rotation, and screenshots). Screenshots `grid-desktop.png`, `grid-narrow.png`, `list-desktop.png`, `list-narrow.png`, `archived-desktop.png`, `archived-narrow.png`, `delete-dialog-desktop.png`, `delete-dialog-narrow.png` were inspected for clipping, contrast and layout. Viewer request assertions now ignore grid thumbnail fetches (marked `X-Asset-Nexus-Thumbnail`); all prior viewer tests still pass.
 
 ### A4 Bulk tag, capture and archive (dashboard)
-- [ ] Assets can be selected across pages, with a visible count and clear.
-- [ ] Bulk tagging adds or removes tags without changing descriptions or other tags. Version conflicts are reported per asset and never overwritten.
-- [ ] Bulk capture respects the 32-job queue by waiting, skips unsupported types with a reason, and can be cancelled. Bulk archive works.
-- [ ] Every bulk action ends with succeeded, skipped and failed counts, and can retry failures. Gates pass.
+- [x] Assets can be selected across pages, with a visible count and clear.
+- [x] Bulk tagging adds or removes tags without changing descriptions or other tags. Version conflicts are reported per asset and never overwritten.
+- [x] Bulk capture respects the 32-job queue by waiting, skips unsupported types with a reason, and can be cancelled. Bulk archive works.
+- [x] Every bulk action ends with succeeded, skipped and failed counts, and can retry failures. Gates pass.
+
+A4 evidence (2026-12-23, logs and screenshots in `TestResults/bulk-release/a4/`): Review fixes committed separately in `df47483` (failed delete keeps the draft dirty, empty last page clamps to the last existing page, thumbnails contain on neutral background, red high-contrast delete confirmation). Server gates reran unchanged: fmt, clippy and build exit 0; `cargo test --locked` 119 passed, 0 failed. Admin typecheck, lint and build exit 0; unit **71 passed** (51 A3/Step-1 baseline + 20 new selection, bulk runner, tag, capture and lifecycle tests), agent-contract **1 passed**, capture **8 passed**, e2e **81 passed / 0 failed** (69 A3 baseline + 3 Step 1 browser regressions + 9 bulk-action tests). Bulk browser coverage: selection across pages/search/type/grid-list plus scope clearing, add/remove tags preserving descriptions/other tags and refreshing the open asset, second-client version conflict failure with no overwrite and retry-failed recompute, archive then restore, controlled capture fixture with full-queue wait and skipped unsupported type/never early success, capture cancel offering only this run's job IDs, panel/leave/sign-out warnings during a run, keyboard-only tag action, and desktop/narrow screenshots `selection-*.png`, `tag-panel-*.png`, `running-*.png`, `results-*.png` inspected for clipping/contrast. Capture queue-full/worker cases used labelled controlled route fixtures; no live capture worker or provider checks beyond the existing deterministic worker e2e tests.
 
 ### A5 AI auto-tagging tool
 - [ ] A command-line tool, run explicitly, picks assets without tags, gets captures, asks a model for tags and a description, and submits suggestions with an `agent` token.
