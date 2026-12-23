@@ -1,0 +1,4 @@
+﻿import {spawn} from 'node:child_process';import {resolve,join} from 'node:path';import type {Service} from '../e2e/fixture';
+export async function runAnnotationClient(service:Service,intentFile:string){return await new Promise<{suggestionId:string;status:string;captureId:string}>((ok,fail)=>{const child=spawn(process.execPath,[resolve('../Server/examples/annotate.ts'),'--server',service.origin,'--token-file',join(service.directory,'agent.txt'),'--intent-file',intentFile,'--tags','supplied-reference-tag'],{windowsHide:true,stdio:['ignore','pipe','pipe']});let output='',diagnostic='';child.stderr?.on('data',chunk=>{diagnostic+=String(chunk);});child.stdout?.on('data',chunk=>{output+=String(chunk);});child.once('exit',code=>{if(code!==0)return fail(new Error('Reference annotation client failed: '+code+' '+diagnostic));try{ok(JSON.parse(output.trim().split('\n').at(-1)??''));}catch{fail(new Error('Reference client returned invalid output'));}});});}
+
+

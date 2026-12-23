@@ -1,0 +1,33 @@
+import {useEffect,useRef,useState} from 'react';
+import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
+import {ApiClient,ApiError,type Asset} from '../../api/client';
+import {CaptureAction} from '../../components/ui/capture-controls';
+import {Button} from '../../components/ui/button';
+import {CaptureEvidence} from '../review/ReviewPage';
+
+const jobs=new Map<string,string>();
+
+export function CaptureControls({api,asset}:{api:ApiClient;asset:Asset}){
+ const jobKey=asset.id+':'+asset.revision;
+ const [jobId,setJobId]=useState(jobs.get(jobKey)??'');
+ const key=useRef<string|undefined>(undefined),cancelKey=useRef<string|undefined>(undefined);
+ const cache=useQueryClient();
+ const query=useQuery({queryKey:['capture',jobId],queryFn:({signal})=>api.capture(jobId,signal),enabled:!!jobId,refetchInterval:query=>query.state.data&&['queued','running'].includes(query.state.data.status)?1000:false});
+ const create=useMutation({mutationFn:()=>{key.current??=crypto.randomUUID();return api.requestCapture(asset,key.current);},onSuccess:job=>{key.current=undefined;cancelKey.current=undefined;jobs.set(jobKey,job.id);cache.setQueryData(['capture',job.id],job);setJobId(job.id);},onError:error=>{if(error instanceof ApiError)key.current=undefined;}});
+ const cancel=useMutation({mutationFn:()=>{cancelKey.current??=crypto.randomUUID();return api.cancelCapture(jobId,cancelKey.current);},onSuccess:job=>cache.setQueryData(['capture',job.id],job),onError:error=>{if(error instanceof ApiError)cancelKey.current=undefined;}});
+ const active=!!query.data&&['queued','running'].includes(query.data.status);
+ const blend=asset.extension.toLowerCase()==='blend';
+ const supported=['obj','fbx','png','jpg','jpeg'].includes(asset.extension.toLowerCase())&&asset.available;
+ return <section className="section-heading" aria-label="Capture jobs"><h3>Saved visual evidence</h3><CaptureAction supported={supported} pending={create.isPending} active={active} onCapture={()=>create.mutate()} onCancel={()=>cancel.mutate()}/>{!supported&&<p>{blend?'Browser capture is unavailable for .blend assets; Unity import converts them. Manual annotations remain available.':'This format has no supported visual capture; manual annotations remain available.'}</p>}{create.error&&<p role="alert">{create.error.message} A local worker and capture build are required.</p>}{cancel.error&&<p role="alert">{cancel.error.message}</p>}{query.data&&<p role="status">Capture {query.data.status}{query.data.errorCode?': '+query.data.errorCode:''}</p>}{query.data?.status==='succeeded'&&<CaptureEvidence api={api} id={jobId}/>}</section>;
+}
+
+export function RescanControls({api}:{api:ApiClient}){
+ const [id,setId]=useState('');
+ const key=useRef<string|undefined>(undefined),handled=useRef('');
+ const cache=useQueryClient();
+ const query=useQuery({queryKey:['rescan',id],queryFn:({signal})=>api.rescanStatus(id,signal),enabled:!!id,refetchInterval:query=>query.state.data&&['queued','running'].includes(query.state.data.status)?1000:false});
+ const mutation=useMutation({mutationFn:()=>{key.current??=crypto.randomUUID();return api.rescan(key.current);},onSuccess:job=>{key.current=undefined;setId(job.id);},onError:error=>{if(error instanceof ApiError)key.current=undefined;}});
+ useEffect(()=>{if(query.data?.status==='succeeded'&&handled.current!==query.data.id){handled.current=query.data.id;for(const queryKey of [['assets'],['asset'],['annotations'],['suggestions']])void cache.invalidateQueries({queryKey});}},[query.data,cache]);
+ const active=mutation.isPending||!!query.data&&['queued','running'].includes(query.data.status);
+ return <div><Button variant="outline" disabled={active} onClick={()=>mutation.mutate()}>Rescan folder</Button>{mutation.error&&<p role="alert">{mutation.error.message}</p>}{query.data&&<p role="status">Rescan {query.data.status}: {query.data.count} assets{query.data.errorCode?' · '+query.data.errorCode+'; previous generation retained.':''}</p>}</div>;
+}

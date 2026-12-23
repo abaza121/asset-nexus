@@ -1,0 +1,174 @@
+import {test,expect,type APIRequestContext,type Page} from '@playwright/test';
+import type {ChildProcess} from 'node:child_process';
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {startService,type Service} from './fixture';
+import {startWorker,draft,post} from './agent-fixture';
+
+let service:Service,worker:ChildProcess;
+test.beforeEach(async()=>{service=await startService();worker=await startWorker(service);});
+test.afterEach(async()=>{worker?.kill();await service?.stop();});
+
+async function connect(page:Page){
+ await page.goto(service.origin+'/admin/');
+ await page.getByLabel('Admin token',{exact:true}).fill(service.tokens.admin);
+ await page.getByRole('button',{name:'Connect',exact:true}).click();
+}
+async function annotation(request:APIRequestContext,name:string){
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const asset=assets.items.find(item=>item.name===name);
+ expect(asset,name).toBeDefined();
+ return await (await request.get(service.origin+'/api/v1/assets/'+asset!.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {version:number;tags:string[];description:string;assetRevision:string};
+}
+function reviewBodies(page:Page){
+ const bodies:Record<string,unknown>[]=[];
+ page.on('request',request=>{
+  if(request.method()==='POST'&&/\/api\/v1\/suggestions\/[^/]+\/review$/.test(new URL(request.url()).pathname))bodies.push(request.postDataJSON() as Record<string,unknown>);
+ });
+ return bodies;
+}
+
+test('human accepts edited metadata from model claims backed by real screenshots',async({page,request})=>{
+ await draft(service,['review-me']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ await expect(page.getByLabel('Suggestion status')).toHaveValue('pending');
+ await expect(page.getByText('deterministic supplied tags; no AI inference',{exact:true})).toBeVisible();
+ await expect(page.getByText('Self-reported confidence (unverified)',{exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Suggested metadata',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Current reviewed tags',exact:true})).toBeVisible();
+ await expect(page.getByRole('img',{name:'Capture isometric',exact:true})).toBeVisible();
+ await expect(page.getByText('Render warnings: materialsIncomplete',{exact:true})).toBeVisible();
+ await page.getByLabel('Final reviewed tags').fill('human-edited-result');
+ await page.getByLabel('Final reviewed description').fill('Human approved description');
+ const bodies=reviewBodies(page);
+ await page.getByRole('button',{name:'Accept suggestion',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Suggestion accepted');
+ await expect(page.getByLabel('Suggestion status')).toBeFocused();
+ expect(bodies).toHaveLength(1);
+ expect(bodies[0].decision).toBe('accept');
+ expect(bodies[0].assetRevision).toMatch(/^[a-f0-9]{64}$/);
+ expect(bodies[0].expectedAnnotationVersion).toBe(0);
+ expect(bodies[0].tags).toEqual(['human-edited-result']);
+ expect(bodies[0].description).toBe('Human approved description');
+ await expect(page.getByText('No suggestions in this page.',{exact:true})).toBeVisible();
+ await page.getByLabel('Suggestion status').selectOption('accepted');
+ await expect(page.getByText('human-edited-result',{exact:true})).toBeVisible();
+ await expect(page.getByText('Review outcome: accepted',{exact:true})).toBeVisible();
+ const crate=await annotation(request,'crate.obj');
+ expect(crate.version).toBe(1);
+ expect(crate.tags).toEqual(['human-edited-result']);
+ expect(crate.description).toBe('Human approved description');
+ const picture=await annotation(request,'picture.png');
+ expect(picture.version).toBe(0);
+ expect(picture.tags).toEqual([]);
+});
+
+test('reject records outcome and only shifts the suggestion filter, leaving reviewed tags unchanged',async({page,request})=>{
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const crate=assets.items.find(item=>item.name==='crate.obj')!;
+ const seeded=await request.patch(service.origin+'/api/v1/assets/'+crate.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin,'Idempotency-Key':crypto.randomUUID()},data:{assetRevision:crate.revision,expectedVersion:0,tags:['baseline'],description:'Human baseline'}});
+ expect(seeded.status()).toBe(200);
+ const pictureBefore=await annotation(request,'picture.png');
+ await draft(service,['reject-me']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ const bodies=reviewBodies(page);
+ await page.getByRole('button',{name:'Reject suggestion',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('Suggestion rejected');
+ await expect(page.getByLabel('Suggestion status')).toBeFocused();
+ expect(bodies).toHaveLength(1);
+ expect(bodies[0].decision).toBe('reject');
+ expect(bodies[0].assetRevision).toMatch(/^[a-f0-9]{64}$/);
+ expect(bodies[0].expectedAnnotationVersion).toBe(1);
+ expect(bodies[0]).not.toHaveProperty('tags');
+ expect(bodies[0]).not.toHaveProperty('description');
+ await expect(page.getByText('No suggestions in this page.',{exact:true})).toBeVisible();
+ await page.getByLabel('Suggestion status').selectOption('rejected');
+ await expect(page.getByText('1 suggestions',{exact:true})).toBeVisible();
+ await expect(page.getByText('Review outcome: rejected',{exact:true})).toBeVisible();
+ await expect(page.getByText('baseline',{exact:true})).toBeVisible();
+ await page.getByLabel('Suggestion status').selectOption('accepted');
+ await expect(page.getByText('0 suggestions',{exact:true})).toBeVisible();
+ await expect(page.getByText('No suggestions in this page.',{exact:true})).toBeVisible();
+ const crateAfter=await annotation(request,'crate.obj');
+ expect(crateAfter.version).toBe(1);
+ expect(crateAfter.tags).toEqual(['baseline']);
+ expect(crateAfter.description).toBe('Human baseline');
+ const pictureAfter=await annotation(request,'picture.png');
+ expect(pictureAfter.version).toBe(pictureBefore.version);
+ expect(pictureAfter.tags).toEqual(pictureBefore.tags);
+});
+
+test('newer human edits block approval until the review shows current metadata',async({page,request})=>{
+ await draft(service,['conflict-me']);
+ const assets=await (await request.get(service.origin+'/api/v1/assets',{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {items:{id:string;name:string;revision:string}[]};
+ const crate=assets.items.find(item=>item.name==='crate.obj')!;
+ const edited=await request.patch(service.origin+'/api/v1/assets/'+crate.id+'/annotations',{headers:{Authorization:'Bearer '+service.tokens.admin,'Idempotency-Key':crypto.randomUUID()},data:{assetRevision:crate.revision,expectedVersion:0,tags:['newer-human'],description:'newer edit'}});
+ expect(edited.status()).toBe(200);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ await expect(page.getByText('pending · newer human edit',{exact:true})).toBeVisible();
+ await expect(page.getByText('newer-human',{exact:true})).toBeVisible();
+ await expect(page.getByText('newer edit',{exact:true})).toBeVisible();
+ const blocked='Current content or human annotations changed. Acceptance is blocked; refresh and request a new current draft.';
+ await expect(page.getByText(blocked,{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Reject suggestion',exact:true})).toBeEnabled();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'Refresh review',exact:true}).click();
+ await expect(page.getByText(blocked,{exact:true})).toBeVisible();
+ await expect(page.getByText('newer-human',{exact:true})).toBeVisible();
+ await expect(page.getByText('newer edit',{exact:true})).toBeVisible();
+ const current=await annotation(request,'crate.obj');
+ expect(current.version).toBe(1);
+ expect(current.tags).toEqual(['newer-human']);
+ expect(current.description).toBe('newer edit');
+});
+
+test('stale asset evidence blocks approval with a refresh recovery action',async({page,request})=>{
+ await draft(service,['stale-me']);
+ await writeFile(join(service.root,'crate.obj'),(await readFile(join(service.root,'crate.obj'),'utf8'))+'\n# changed after draft\n');
+ const scan=await post(service,'/api/v1/rescans','admin',{});
+ await expect.poll(async()=>{
+  const status=await (await request.get(service.origin+(scan as {statusUrl:string}).statusUrl,{headers:{Authorization:'Bearer '+service.tokens.admin}})).json() as {status:string};
+  return status.status;
+ }).toBe('succeeded');
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ await expect(page.getByText('pending · stale',{exact:true})).toBeVisible();
+ const blocked='Current content or human annotations changed. Acceptance is blocked; refresh and request a new current draft.';
+ await expect(page.getByText(blocked,{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Accept suggestion',exact:true})).toBeDisabled();
+ await expect(page.getByText('Saved evidence unavailable.',{exact:true})).toHaveCount(4);
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'Refresh review',exact:true}).click();
+ await expect(page.getByText(blocked,{exact:true})).toBeVisible();
+ await expect(page.getByText('pending · stale',{exact:true})).toBeVisible();
+});
+
+test('unsaved review edits prompt before switching suggestions or leaving',async({page})=>{
+ await draft(service,['first-draft']);
+ await draft(service,['second-draft']);
+ await connect(page);
+ await page.getByRole('button',{name:'Review suggestions',exact:true}).click();
+ await expect(page.getByText('2 suggestions',{exact:true})).toBeVisible();
+ const rows=page.locator('.asset-row');
+ await expect(rows).toHaveCount(2);
+ const pressed=await rows.evaluateAll(elements=>elements.map(element=>element.getAttribute('aria-pressed')));
+ const activeIndex=pressed.indexOf('true');
+ expect(activeIndex).toBeGreaterThanOrEqual(0);
+ const otherRow=rows.nth(activeIndex===0?1:0);
+ await page.getByLabel('Final reviewed tags').fill('unsaved-final');
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Discard unsaved review edits');await dialog.dismiss();});
+ await otherRow.click();
+ await expect(rows.nth(activeIndex)).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByLabel('Final reviewed tags')).toHaveValue('unsaved-final');
+ page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Discard unsaved review edits');await dialog.dismiss();});
+ await page.getByRole('button',{name:'Library',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'AI suggestions',exact:true})).toBeVisible();
+ await expect(page.getByLabel('Final reviewed tags')).toHaveValue('unsaved-final');
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'Library',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Asset library',exact:true})).toBeVisible();
+});

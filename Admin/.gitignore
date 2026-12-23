@@ -1,0 +1,5 @@
+# Frontend dependencies, build outputs, and local test evidence
+/node_modules/
+/dist/
+/test-results/
+/playwright-report/

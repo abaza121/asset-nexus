@@ -1,0 +1,2 @@
+BLENDER-v300
+Asset Nexus minimal .blend upload fixture. Server and Admin store these bytes unchanged; neither parses .blend content.
