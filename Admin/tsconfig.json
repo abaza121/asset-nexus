@@ -26,6 +26,7 @@
     "tests",
     "e2e",
     "scripts",
+    "tools",
     "*.ts",
     "../Server/examples/**/*.ts"
   ]

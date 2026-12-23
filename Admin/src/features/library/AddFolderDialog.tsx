@@ -14,7 +14,7 @@ import {
   type FolderGroup,
   type FolderPlan,
 } from './folderGrouping';
-import { groupDuplicates, hashFilesSequential, lookupInBatches, type DuplicateInfo, type LibraryMatch } from './folderDuplicates';
+import { groupDuplicates, hashFiles, lookupInBatches, type DuplicateInfo, type LibraryMatch } from './folderDuplicates';
 import { runUploadQueue, type UploadItemState } from './uploadQueue';
 
 const PAGE_SIZE = 25;
@@ -223,7 +223,7 @@ export function AddFolderDialog({ api, onChanged }: { api: ApiClient; onChanged:
       if (rid !== runId.current) return;
       const files = assetFileEntries(built);
       setPrepProgress({ phase: 'Hashing 0 of ' + files.length, done: 0, total: files.length });
-      const digestMap = await hashFilesSequential(files, {
+      const digestMap = await hashFiles(files, {
         signal: controller.signal,
         onProgress: (done, total, path) => {
           if (rid === runId.current) setPrepProgress({ phase: 'Hashing ' + done + ' of ' + total + ': ' + path, done, total });
