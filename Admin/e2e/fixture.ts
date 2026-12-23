@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 const ADMIN_ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const WORKSPACE_ROOT=resolve(ADMIN_ROOT,'..');
 export type Service = { origin:string; directory:string; root:string; state:string; tokens:Record<string,string>; process:ChildProcess; stop:()=>Promise<void>;restart:()=>Promise<void> };
-export async function startService():Promise<Service> {
+export type StartServiceOptions = { beforeStart?: (directory: string, root: string) => Promise<void> };
+export async function startService(options: StartServiceOptions = {}):Promise<Service> {
  const directory=await mkdtemp(join(tmpdir(),'asset-nexus-e2e-'));
  const root=join(directory,'root'),state=join(directory,'state');await mkdir(root);
  await writeFile(join(directory,'owned-fixture'),'Asset Nexus disposable test');
  await copyFile(resolve(WORKSPACE_ROOT,'Package/Samples~/HostedCatalog/files/demo_crate.obj'),join(root,'crate.obj'));
  await copyFile(resolve(WORKSPACE_ROOT,'Package/Tests/Editor/Fixtures/basic-textured.fbx'),join(root,'triangle.fbx'));
  await copyFile(resolve(WORKSPACE_ROOT,'Package/Samples~/HostedCatalog/previews/demo_crate.png'),join(root,'picture.png'));
+ if(options.beforeStart) await options.beforeStart(directory,root);
  const executable=resolve(WORKSPACE_ROOT,'Server/target/debug/asset-nexus-server.exe');const tokens:Record<string,string>={};
  for(const role of ['admin','agent','capture-worker']) {const path=join(directory,role+'.txt');const result=spawnSync(executable,['token','create','--state',state,'--role',role,'--output-file',path],{windowsHide:true});if(result.status!==0) throw new Error('Fixture token creation failed');tokens[role]=await readFile(path,'utf8');}
  async function launch(port:number){

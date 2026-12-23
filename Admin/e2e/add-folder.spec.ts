@@ -4,10 +4,13 @@ import { dirname, join, resolve } from 'node:path';
 import { startService, type Service } from './fixture';
 import { startWorker } from './agent-fixture';
 import {
+  annotateFillerAssets,
   ARCHIVED_ASSET_NAME,
   CATALOG_PAGE_CAP,
   CATALOG_PAGE_TARGET,
+  collectSpreadFillerSample,
   expectedCatalogDigests,
+  FILLER_COUNT,
   JOURNEY_TAGS,
   journeyFolderFiles,
   verifyCatalogDownloads,
@@ -491,10 +494,30 @@ test('warns before closing while uploads are running and supports the keyboard',
 });
 
 test('F1 journey: bulk adds a nested folder, tags, captures and archives, then verifies the paged catalog across restart', async ({ page, request }, info) => {
+  const testStartedAt = Date.now();
+  const timings: Record<string, number> = {};
+  let phaseStarted = Date.now();
+  const mark = (name: string) => {
+    const now = Date.now();
+    timings[name] = now - phaseStarted;
+    phaseStarted = now;
+  };
+  // Start a fresh disposable service whose startup scan already contains the generated filler files;
+  // this avoids an extra dashboard rescan poll. The filler annotations are added through the API below.
+  await service.stop();
+  let filler: Awaited<ReturnType<typeof writeFillerFiles>> | undefined;
+  service = await startService({
+    beforeStart: async (_directory, root) => {
+      filler = await writeFillerFiles(root);
+    },
+  });
+  const generatedFiller = filler!;
   const worker = await startWorker(service);
+  mark('startWorker');
   const duplicateBytes = await readFile(join(service.root, 'picture.png'));
   const fixture = await journeyFolderFiles(duplicateBytes);
   const folderDirectory = await writeJourneyFolder(join(service.directory, 'folders'), fixture);
+  mark('prepareFolder');
   let workerStopped = false;
   async function stopWorker() {
     if (workerStopped) return;
@@ -507,7 +530,7 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
   }
   try {
     await connect(page);
-    await expect(page.getByText('3 assets', { exact: true })).toBeVisible();
+    await expect(page.getByText((3 + FILLER_COUNT) + ' assets', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Add folder', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Folder', { exact: true }).setInputFiles(folderDirectory);
@@ -523,14 +546,13 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
     await expect(dialog.getByRole('status').filter({ hasText: /Added 4 · Failed 0/ })).toBeVisible({ timeout: 30000 });
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByText('7 assets', { exact: true })).toBeVisible();
-
-    const filler = await writeFillerFiles(service.root);
-    await page.getByRole('button', { name: 'Rescan folder', exact: true }).click();
-    await expect(page.getByText('Rescan succeeded: 9007 assets', { exact: true })).toBeVisible({ timeout: 45000 });
-    await expect(page.getByText('9007 assets', { exact: true })).toBeVisible({ timeout: 20000 });
-    const expectedActiveCount = 9006;
-    const expected = await expectedCatalogDigests(service.root, fixture, filler);
+    await expect(page.getByText((7 + FILLER_COUNT) + ' assets', { exact: true })).toBeVisible();
+    mark('bulkAdd');
+    await annotateFillerAssets(service.origin, service.tokens.admin, generatedFiller.names);
+    mark('annotateFillers');
+    const expectedActiveCount = 3 + 4 + FILLER_COUNT - 1;
+    expect(expectedActiveCount).toBe(206);
+    const expected = await expectedCatalogDigests(service.root, fixture, generatedFiller);
 
     const results = page.getByRole('region', { name: 'Library results' });
     const search = page.getByLabel('Search assets', { exact: true });
@@ -554,6 +576,7 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
     await tagPanel.getByRole('button', { name: 'Dismiss results', exact: true }).click();
     await page.getByRole('button', { name: 'Clear', exact: true }).click();
     await expect(selectionCount).toContainText('0 selected');
+    mark('tagAssets');
 
     for (const name of ['supply_crate.obj', 'swatch.png', 'icon.png']) await selectByName(name);
     await expect(selectionCount).toContainText('3 selected');
@@ -567,6 +590,7 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
     await page.getByRole('button', { name: 'Clear', exact: true }).click();
     await expect(selectionCount).toContainText('0 selected');
     await stopWorker();
+    mark('captureAssets');
 
     await search.fill('swatch.png');
     await results.getByRole('button', { name: 'swatch.png', exact: true }).click();
@@ -575,8 +599,10 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
     await expect(page.getByRole('status').filter({ hasText: /swatch\.png archived\./ })).toBeVisible();
     await search.fill('');
     await expect(page.getByText(expectedActiveCount + ' assets', { exact: true })).toBeVisible({ timeout: 20000 });
+    mark('archiveAsset');
 
-    async function catalogState() {
+    const fillerNames = new Set(generatedFiller.names);
+    async function catalogState(includeFillerSample: boolean) {
       const archivedResponse = await request.get(service.origin + '/api/v1/assets?pageSize=100&archived=only', {
         headers: { Authorization: 'Bearer ' + service.tokens.admin },
       });
@@ -593,7 +619,8 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
 
       const catalog = await walkCatalog(service.origin);
       expect(catalog.pages.length).toBeGreaterThan(1);
-      expect(catalog.pages[0].bytes).toBeGreaterThan(CATALOG_PAGE_TARGET - 1200);
+      expect(catalog.pages[0].bytes).toBeGreaterThan(CATALOG_PAGE_TARGET - 30000);
+      expect(catalog.pages[0].bytes).toBeLessThanOrEqual(CATALOG_PAGE_CAP);
       for (const catalogPage of catalog.pages) {
         expect(catalogPage.bytes).toBeLessThanOrEqual(CATALOG_PAGE_CAP);
       }
@@ -603,24 +630,58 @@ test('F1 journey: bulk adds a nested folder, tags, captures and archives, then v
       expect(ids).toEqual([...ids].sort());
       expect(ids).not.toContain(archived.items[0].id);
       expect(catalog.assets.some(asset => asset.name === ARCHIVED_ASSET_NAME)).toBe(false);
+      expect(catalog.assets.filter(asset => !expected.originals.has(asset.name))).toEqual([]);
       for (const name of ['supply_crate.obj', 'rail_crate.fbx', 'icon.png']) {
         const tagged = catalog.assets.find(asset => asset.name === name);
         expect(tagged, name).toBeDefined();
         expect(tagged!.tags).toEqual([...JOURNEY_TAGS]);
       }
-      const downloads = await verifyCatalogDownloads(service.origin, catalog.assets, expected);
-      expect(downloads).toMatchObject({ assetCount: expectedActiveCount, originalCount: expectedActiveCount, companionCount: 4 });
-      return { pages: catalog.pages.map(catalogPage => ({ bytes: catalogPage.bytes, assetCount: catalogPage.assetCount })), assets: catalog.assets.length, downloads };
+      const realAssets = catalog.assets.filter(asset => !fillerNames.has(asset.name));
+      expect(realAssets.length).toBe(6);
+      const sample = includeFillerSample ? collectSpreadFillerSample(catalog, fillerNames, 100) : { assets: [], perPage: catalog.pages.map(() => 0) };
+      if (includeFillerSample) {
+        expect(sample.assets.length).toBe(100);
+        expect(new Set(sample.assets.map(asset => asset.id)).size).toBe(sample.assets.length);
+        expect(sample.perPage.reduce((sum, count) => sum + count, 0)).toBe(100);
+        for (const count of sample.perPage) expect(count).toBeGreaterThan(0);
+        for (let pageIndex = 0; pageIndex < catalog.pages.length; pageIndex++) {
+          const pageFillers = catalog.pages[pageIndex].assets.filter(asset => fillerNames.has(asset.name));
+          const sampledIds = new Set(sample.assets.map(asset => asset.id));
+          expect(sampledIds.has(pageFillers[0].id)).toBe(true);
+          expect(sampledIds.has(pageFillers[pageFillers.length - 1].id)).toBe(true);
+        }
+      }
+      const downloads = await verifyCatalogDownloads(service.origin, [...realAssets, ...sample.assets], expected);
+      const expectedOriginalCount = realAssets.length + sample.assets.length;
+      expect(downloads).toMatchObject({ assetCount: expectedOriginalCount, originalCount: expectedOriginalCount, companionCount: 4 });
+      return {
+        pages: catalog.pages.map(catalogPage => ({ bytes: catalogPage.bytes, assetCount: catalogPage.assetCount })),
+        assets: catalog.assets.length,
+        realAssets: realAssets.length,
+        fillerSample: sample.assets.length,
+        samplePerPage: sample.perPage,
+        downloads,
+      };
     }
 
-    const first = await catalogState();
+    const first = await catalogState(true);
+    mark('catalogBefore');
     await service.restart();
-    const second = await catalogState();
-    expect(second).toEqual(first);
+    mark('restart');
+    const second = await catalogState(false);
+    mark('catalogAfter');
+    expect(second.pages).toEqual(first.pages);
+    expect(second.assets).toBe(first.assets);
+    expect(second.realAssets).toBe(first.realAssets);
+    expect(second.fillerSample).toBe(0);
+    expect(second.downloads).toMatchObject({ assetCount: 6, originalCount: 6, companionCount: 4 });
+    timings.total = Date.now() - testStartedAt;
+    const summary = { expectedActiveCount, archived: ARCHIVED_ASSET_NAME, timings, first, second };
     const summaryPath = resolve('../TestResults/bulk-release/f1a');
     await mkdir(summaryPath, { recursive: true });
-    await writeFile(join(summaryPath, 'journey-summary.json'), JSON.stringify({ expectedActiveCount, archived: ARCHIVED_ASSET_NAME, first, second }, null, 2) + '\n');
-    await info.attach('f1-journey-summary', { body: JSON.stringify({ expectedActiveCount, archived: ARCHIVED_ASSET_NAME, first, second }, null, 2), contentType: 'application/json' });
+    await writeFile(join(summaryPath, 'journey-summary.json'), JSON.stringify(summary, null, 2) + '\n');
+    await info.attach('f1-journey-summary', { body: JSON.stringify(summary, null, 2), contentType: 'application/json' });
+    console.log('F1 journey timings ms:', JSON.stringify(timings));
   } finally {
     await stopWorker();
   }

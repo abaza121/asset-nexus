@@ -8,6 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { startService, type Service } from '../e2e/fixture';
 import { startWorker } from '../e2e/agent-fixture';
 import {
+  annotateFillerAssets,
   ARCHIVED_ASSET_NAME,
   CAPTURED_JOURNEY_NAMES,
   FILLER_COUNT,
@@ -193,8 +194,9 @@ async function main(): Promise<void> {
     const current = service;
     const duplicateBytes = await readFile(join(current.root, 'picture.png'));
     const fixture: JourneyFolderFiles = await journeyFolderFiles(duplicateBytes);
-    await writeFillerFiles(current.root);
+    const filler = await writeFillerFiles(current.root);
     await rescanAndWait(current);
+    await annotateFillerAssets(current.origin, current.tokens.admin, filler.names);
 
     const assets: Record<string, AssetRecord> = {};
     const primaryDefinitions: Array<{ name: string; path: string }> = [

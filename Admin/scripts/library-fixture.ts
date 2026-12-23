@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,8 +8,13 @@ import { PNG } from 'pngjs';
 /** Mirrors Server/src/provider.rs CATALOG_PAGE_TARGET; tests use the real server value, never lowering it. */
 export const CATALOG_PAGE_TARGET = 4 * 1024 * 1024;
 export const CATALOG_PAGE_CAP = 5 * 1024 * 1024;
-export const FILLER_COUNT = 9000;
+export const FILLER_COUNT = 200;
 export const FILLER_BYTES = Buffer.from('1');
+// Keep within the server's Unicode scalar-character limits (64-char tags, 4000-char description)
+// while making each catalog entry large enough that fewer filler files still exceed the real 4 MiB page target.
+export const FILLER_TAGS = Array.from({ length: 32 }, (_, index) => 't' + String(index).padStart(2, '0') + '-' + '🔖'.repeat(60));
+const FILLER_DESCRIPTION_PREFIX = 'Generated F1 filler metadata for catalog paging. ';
+export const FILLER_DESCRIPTION = FILLER_DESCRIPTION_PREFIX + '🗂'.repeat(4000 - FILLER_DESCRIPTION_PREFIX.length);
 export const ARCHIVED_ASSET_NAME = 'swatch.png';
 export const JOURNEY_ASSET_NAMES = ['supply_crate.obj', 'rail_crate.fbx', 'swatch.png', 'icon.png'] as const;
 export const TAGGED_JOURNEY_NAMES = ['supply_crate.obj', 'rail_crate.fbx', 'swatch.png', 'icon.png'] as const;
@@ -109,6 +114,35 @@ export async function writeFillerFiles(root: string): Promise<{ names: string[];
   return { names, hash: sha256(FILLER_BYTES) };
 }
 
+export async function annotateFillerAssets(origin: string, adminToken: string, names: string[]): Promise<void> {
+  const auth = { Authorization: 'Bearer ' + adminToken };
+  const fillerByName = new Map<string, { id: string; revision: string }>();
+  for (let page = 1; ; page++) {
+    const response = await fetch(origin + '/api/v1/assets?q=filler-&page=' + page + '&pageSize=100&archived=exclude', { headers: auth });
+    if (!response.ok) throw new Error('Could not list filler assets: ' + response.status);
+    const body = (await response.json()) as { items: Array<{ id: string; name: string; revision: string }> };
+    for (const item of body.items) fillerByName.set(item.name, item);
+    if (body.items.length < 100) break;
+  }
+  for (const name of names) {
+    const asset = fillerByName.get(name);
+    if (!asset) throw new Error('Filler asset was not indexed: ' + name);
+    const response = await fetch(origin + '/api/v1/assets/' + asset.id + '/annotations', {
+      method: 'PATCH',
+      headers: { ...auth, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+      body: JSON.stringify({
+        assetRevision: asset.revision,
+        expectedVersion: 0,
+        tags: FILLER_TAGS,
+        description: FILLER_DESCRIPTION,
+      }),
+    });
+    if (response.status !== 200) {
+      throw new Error('Could not annotate filler ' + name + ': ' + response.status + ' ' + (await response.text()).slice(0, 200));
+    }
+  }
+}
+
 export async function expectedCatalogDigests(
   sourceRoot: string,
   fixture: JourneyFolderFiles,
@@ -160,6 +194,7 @@ export interface CatalogPage {
   url: string;
   bytes: number;
   assetCount: number;
+  assets: CatalogAsset[];
 }
 
 export interface WalkedCatalog {
@@ -182,12 +217,59 @@ export async function walkCatalog(origin: string): Promise<WalkedCatalog> {
     if (buffer.byteLength > CATALOG_PAGE_CAP) throw new Error('Catalog page exceeds 5 MiB: ' + buffer.byteLength);
     const page = JSON.parse(buffer.toString('utf8')) as { assets?: CatalogAsset[]; next?: string };
     if (!Array.isArray(page.assets)) throw new Error('Catalog page has no assets array.');
-    pages.push({ url, bytes: buffer.byteLength, assetCount: page.assets.length });
+    pages.push({ url, bytes: buffer.byteLength, assetCount: page.assets.length, assets: page.assets });
     assets.push(...page.assets);
     if (!page.next) break;
     url = new URL(page.next, url).toString();
   }
   return { pages, assets };
+}
+
+export interface FillerSample {
+  assets: CatalogAsset[];
+  perPage: number[];
+}
+
+export function collectSpreadFillerSample(catalog: WalkedCatalog, fillerNames: Set<string>, target = 100): FillerSample {
+  const pageFillers = catalog.pages.map(page => page.assets.filter(asset => fillerNames.has(asset.name)));
+  const total = pageFillers.reduce((count, page) => count + page.length, 0);
+  if (total === 0) return { assets: [], perPage: pageFillers.map(() => 0) };
+  const wanted = Math.min(target, total);
+  const perPage = pageFillers.map(page => (page.length === 0 ? 0 : Math.min(page.length, Math.max(1, Math.floor(wanted * page.length / total)))));
+  let allocated = perPage.reduce((sum, count) => sum + count, 0);
+  const fractions = pageFillers.map(page => wanted * page.length / total - Math.floor(wanted * page.length / total));
+  while (allocated > wanted) {
+    let pick = -1;
+    for (let index = 0; index < perPage.length; index++) {
+      if (perPage[index] > 1 && (pick === -1 || fractions[index] < fractions[pick])) pick = index;
+    }
+    if (pick === -1) break;
+    perPage[pick]--;
+    allocated--;
+  }
+  while (allocated < wanted) {
+    let pick = -1;
+    for (let index = 0; index < perPage.length; index++) {
+      if (perPage[index] < pageFillers[index].length && (pick === -1 || fractions[index] > fractions[pick])) pick = index;
+    }
+    if (pick === -1) break;
+    perPage[pick]++;
+    allocated++;
+  }
+  const assets: CatalogAsset[] = [];
+  for (let pageIndex = 0; pageIndex < pageFillers.length; pageIndex++) {
+    const candidates = pageFillers[pageIndex];
+    const count = perPage[pageIndex];
+    if (count === 0) continue;
+    const picked = new Set<number>();
+    for (let index = 0; index < count; index++) {
+      let candidate = count === 1 ? Math.floor((candidates.length - 1) / 2) : Math.round(index * (candidates.length - 1) / (count - 1));
+      while (picked.has(candidate)) candidate = (candidate + 1) % candidates.length;
+      picked.add(candidate);
+      assets.push(candidates[candidate]);
+    }
+  }
+  return { assets, perPage };
 }
 
 async function mapPool<T>(items: T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
