@@ -447,6 +447,155 @@ test('runs bulk add tags with the keyboard only', async ({ page, request }) => {
   expect((await getAnnotation(request, asset!.id)).tags).toContain('keyboard-tag');
 });
 
+test('selection checkboxes sit in the card corner, hide bulk actions until selected and keep focus', async ({ page }) => {
+  await connect(page);
+  const results = page.getByRole('region', { name: 'Library results' });
+  await expect(page.getByRole('button', { name: 'Add tags', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Archive assets', exact: true })).toHaveCount(0);
+  const checkbox = results.getByLabel('Select crate.obj', { exact: true });
+  const geometry = await checkbox.evaluate(element => {
+    const label = element.closest('label')!;
+    const card = element.closest('.asset-grid-item')!.querySelector('.asset-card')!;
+    const thumbnail = card.querySelector('.asset-thumbnail')!;
+    const labelBox = label.getBoundingClientRect();
+    const thumbBox = thumbnail.getBoundingClientRect();
+    return {
+      label: [labelBox.x, labelBox.y, labelBox.width, labelBox.height],
+      thumb: [thumbBox.x, thumbBox.y, thumbBox.width, thumbBox.height],
+      text: label.textContent?.trim() ?? '',
+    };
+  });
+  expect(geometry.text).toBe('');
+  expect(geometry.label[2]).toBeGreaterThanOrEqual(32);
+  expect(geometry.label[3]).toBeGreaterThanOrEqual(32);
+  expect(geometry.label[0] + geometry.label[2] / 2).toBeLessThan(geometry.thumb[0] + geometry.thumb[2] / 2);
+  expect(geometry.label[1] + geometry.label[3] / 2).toBeLessThan(geometry.thumb[1] + geometry.thumb[3] / 2);
+  await page.getByRole('heading', { name: 'Asset library', exact: true }).focus();
+  const reached = await tabUntil(page, "document.activeElement instanceof HTMLInputElement && document.activeElement.getAttribute('aria-label') === 'Select crate.obj'");
+  expect(reached).toBe(true);
+  const focusStyle = await page.evaluate(() => {
+    const style = getComputedStyle(document.activeElement as HTMLElement);
+    return { outlineStyle: style.outlineStyle, outlineWidth: parseFloat(style.outlineWidth) };
+  });
+  expect(focusStyle.outlineStyle).toBe('solid');
+  expect(focusStyle.outlineWidth).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('bulk-selection-count')).toContainText('1 selected');
+  await expect(page.getByRole('button', { name: 'Add tags', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Select crate.obj');
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('bulk-selection-count')).toContainText('0 selected');
+  await expect(page.getByRole('button', { name: 'Add tags', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Select crate.obj');
+  await page.keyboard.press('Space');
+  const reachedClear = await tabUntil(page, "document.activeElement instanceof HTMLButtonElement && document.activeElement.textContent === 'Clear'");
+  expect(reachedClear).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('bulk-selection-count')).toContainText('0 selected');
+  await expect(page.getByRole('button', { name: 'Add tags', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Clear');
+});
+
+test('cancel keeps in-flight tag changes, shows Cancelling and cancels queued assets only', async ({ page, request }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolveGate => { release = resolveGate; });
+  let patches = 0;
+  await page.route('**/api/v1/assets/*/annotations', async route => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    patches++;
+    await gate;
+    return route.continue().catch(() => {});
+  });
+  await connect(page);
+  const results = page.getByRole('region', { name: 'Library results' });
+  for (const name of ['crate.obj', 'picture.png', 'triangle.fbx']) await results.getByLabel('Select ' + name, { exact: true }).check();
+  await page.getByRole('button', { name: 'Add tags', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Bulk action panel' });
+  await panel.getByLabel('Tags to add', { exact: true }).fill('waits');
+  await panel.getByRole('button', { name: 'Add tags to 3 assets', exact: true }).click();
+  await expect.poll(() => patches, { timeout: 10000 }).toBe(2);
+  await panel.getByRole('button', { name: 'Cancel bulk action', exact: true }).click();
+  await expect(panel.getByTestId('bulk-run-status')).toContainText(/Cancelling/);
+  release();
+  await expect(panel.getByTestId('bulk-results-summary')).toContainText('Succeeded 2 · Skipped 0 · Failed 0 · Cancelled 1', { timeout: 15000 });
+  let tagged = 0;
+  for (const item of (await listAssets(request)).items) {
+    if ((await getAnnotation(request, item.id)).tags.includes('waits')) tagged++;
+  }
+  expect(tagged).toBe(2);
+});
+
+test('cancel waits for an in-flight capture create and offers the created job for cancelling (controlled capture fixture)', async ({ page, request }) => {
+  const active = await listAssets(request);
+  const crate = active.items.find(asset => asset.name === 'crate.obj')!;
+  const jobId = '33333333-3333-4333-8333-000000000001';
+  let createStarted = false;
+  let releaseCreate!: () => void;
+  const gate = new Promise<void>(resolveGate => { releaseCreate = resolveGate; });
+  const canceled: string[] = [];
+  await page.route('**/api/v1/assets/*/captures', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    createStarted = true;
+    await gate;
+    const job = { id: jobId, assetId: crate.id, assetRevision: crate.revision, preset: 'model-v1', status: 'queued' };
+    return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify(captureBody(job)) });
+  });
+  await page.route('**/api/v1/captures/**', async route => {
+    const routeRequest = route.request();
+    const path = new URL(routeRequest.url()).pathname;
+    if (routeRequest.method() === 'POST' && path.endsWith('/cancel')) {
+      canceled.push(path.split('/')[4]);
+      const job = { id: jobId, assetId: crate.id, assetRevision: crate.revision, preset: 'model-v1', status: 'canceled' };
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(captureBody(job)) });
+    }
+    return route.continue();
+  });
+  await connect(page);
+  const results = page.getByRole('region', { name: 'Library results' });
+  await results.getByLabel('Select crate.obj', { exact: true }).check();
+  await page.getByRole('button', { name: 'Capture assets', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Bulk action panel' });
+  await panel.getByRole('button', { name: 'Capture 1 asset', exact: true }).click();
+  await expect.poll(() => createStarted, { timeout: 10000 }).toBe(true);
+  await panel.getByRole('button', { name: 'Cancel bulk action', exact: true }).click();
+  await expect(panel.getByTestId('bulk-run-status')).toContainText(/Cancelling/);
+  releaseCreate();
+  await expect(panel.getByTestId('bulk-results-summary')).toContainText('Succeeded 0 · Skipped 0 · Failed 0 · Cancelled 1', { timeout: 15000 });
+  await expect(panel.getByTestId('bulk-item-' + crate.id)).toContainText(/capture job was created and can be cancelled below/i);
+  const cancelJob = panel.getByRole('button', { name: 'Cancel 1 capture job from this run', exact: true });
+  await expect(cancelJob).toBeVisible();
+  await cancelJob.click();
+  await expect(panel.getByRole('status').filter({ hasText: /Canceled 1 capture job from this run\./ })).toBeVisible();
+  expect(canceled).toEqual([jobId]);
+});
+
+test('counts an applied change whose answer was lost as succeeded on retry', async ({ page, request }) => {
+  const active = await listAssets(request);
+  const crate = active.items.find(asset => asset.name === 'crate.obj')!;
+  let patches = 0;
+  await page.route('**/api/v1/assets/' + crate.id + '/annotations', async route => {
+    const routeRequest = route.request();
+    if (routeRequest.method() !== 'PATCH') return route.continue();
+    patches++;
+    if (patches === 1) {
+      await route.fetch();
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await connect(page);
+  const results = page.getByRole('region', { name: 'Library results' });
+  await results.getByLabel('Select crate.obj', { exact: true }).check();
+  await page.getByRole('button', { name: 'Add tags', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Bulk action panel' });
+  await panel.getByLabel('Tags to add', { exact: true }).fill('lost');
+  await panel.getByRole('button', { name: 'Add tags to 1 asset', exact: true }).click();
+  await expect(panel.getByTestId('bulk-results-summary')).toContainText('Succeeded 1 · Skipped 0 · Failed 0 · Cancelled 0', { timeout: 15000 });
+  await expect(panel.getByTestId('bulk-item-' + crate.id)).toContainText(/already in place on retry/i);
+  expect(patches).toBe(1);
+  expect((await getAnnotation(request, crate.id)).tags).toEqual(['lost']);
+});
+
 test('captures selection, tag panel, running and results screenshots at desktop and narrow widths', async ({ page }) => {
   const output = resolve('../TestResults/bulk-release/a4');
   await mkdir(output, { recursive: true });
@@ -459,9 +608,13 @@ test('captures selection, tag panel, running and results screenshots at desktop 
   });
   await connect(page);
   const results = page.getByRole('region', { name: 'Library results' });
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.screenshot({ path: join(output, 'selection-empty-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({ path: join(output, 'selection-empty-narrow.png') });
+  await page.setViewportSize({ width: 1280, height: 1000 });
   await results.getByLabel('Select crate.obj', { exact: true }).check();
   await results.getByLabel('Select picture.png', { exact: true }).check();
-  await page.setViewportSize({ width: 1280, height: 1000 });
   await page.screenshot({ path: join(output, 'selection-desktop.png') });
   await page.setViewportSize({ width: 390, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

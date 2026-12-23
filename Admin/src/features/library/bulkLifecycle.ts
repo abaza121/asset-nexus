@@ -1,6 +1,7 @@
 import { ApiError, type Asset } from '../../api/client';
 import { lifecycleErrorMessage, shouldReuseIntentKey } from './assetLifecycle';
 import { BulkDefinitiveError, type BulkTask } from './bulkRunner';
+import { abortError } from './queueUtils';
 
 export interface LifecycleTaskApi {
   asset(id: string, signal: AbortSignal): Promise<Asset>;
@@ -21,11 +22,22 @@ export function createLifecycleTask(api: LifecycleTaskApi, action: LifecycleBulk
       if (shouldReuseIntentKey(error)) throw error;
       throw new BulkDefinitiveError(error instanceof Error ? error.message : 'Could not read the asset.');
     }
-    if (action === 'archive' && asset.archivedAt) return { status: 'skipped', reason: 'Already archived.' };
-    if (action === 'restore' && !asset.archivedAt) return { status: 'skipped', reason: 'Not archived.' };
+    if (action === 'archive' && asset.archivedAt) {
+      if (context.commitSent) {
+        return { status: 'succeeded', reason: 'Already archived on retry; the earlier uncertain attempt was applied.' };
+      }
+      return { status: 'skipped', reason: 'Already archived.' };
+    }
+    if (action === 'restore' && !asset.archivedAt) {
+      if (context.commitSent) {
+        return { status: 'succeeded', reason: 'Already restored on retry; the earlier uncertain attempt was applied.' };
+      }
+      return { status: 'skipped', reason: 'Not archived.' };
+    }
+    if (context.signal.aborted) throw abortError();
     try {
-      if (action === 'archive') await api.archiveAsset(asset.id, context.key);
-      else await api.restoreAsset(asset.id, context.key);
+      if (action === 'archive') await context.commit(() => api.archiveAsset(asset.id, context.key));
+      else await context.commit(() => api.restoreAsset(asset.id, context.key));
     } catch (error) {
       if (shouldReuseIntentKey(error) && !(error instanceof BulkDefinitiveError)) throw error;
       throw new BulkDefinitiveError(lifecycleErrorMessage(error, action));
