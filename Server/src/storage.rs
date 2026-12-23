@@ -35,7 +35,7 @@ impl Store {
         ordinary_path(&store.directory.join("catalog.sqlite3"))?;
         let mut db = store.connect()?;
         let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 10 {
+        if version > 11 {
             return Err("Unsupported database schema.".into());
         }
         let check: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
@@ -104,6 +104,12 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(include_str!("../migrations/0010_asset_companions.sql"))?;
             tx.pragma_update(None, "user_version", 10)?;
+            tx.commit()?;
+        }
+        if version < 11 {
+            let tx = db.transaction()?;
+            tx.execute_batch(include_str!("../migrations/0011_asset_lifecycle.sql"))?;
+            tx.pragma_update(None, "user_version", 11)?;
             tx.commit()?;
         }
         Ok(store)

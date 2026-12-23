@@ -92,4 +92,8 @@ pub mod annotations;
 
 pub mod provider;
 
+pub mod thumbnails;
+
+pub mod lifecycle;
+
 pub mod agent;

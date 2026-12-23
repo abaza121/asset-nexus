@@ -173,7 +173,7 @@ fn read_manifest(path: &Path, directory: &Path) -> ApiResult<Vec<CompanionEntry>
     }
     Ok(entries)
 }
-fn cleanup_optional_file(directory: &Path, path: &Path) -> ApiResult<()> {
+pub(crate) fn cleanup_optional_file(directory: &Path, path: &Path) -> ApiResult<()> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
@@ -188,7 +188,7 @@ fn cleanup_optional_file(directory: &Path, path: &Path) -> ApiResult<()> {
     std::fs::remove_file(canonical)?;
     Ok(())
 }
-fn cleanup_optional_dir(directory: &Path, path: &Path) -> ApiResult<()> {
+pub(crate) fn cleanup_optional_dir(directory: &Path, path: &Path) -> ApiResult<()> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
@@ -427,7 +427,10 @@ pub async fn upload(
         &key,
         &payload,
     )? {
-        Claim::Replay(status, body) => {
+        Claim::Replay(status, mut body) => {
+            if status == 201 {
+                complete_stored_asset(&mut body);
+            }
             return Ok((
                 StatusCode::from_u16(status).map_err(|_| ApiError::validation())?,
                 Json(body),
@@ -453,6 +456,18 @@ pub async fn upload(
     .await
     .map_err(|_| ApiError::new(500, "INTERNAL_ERROR", "Publication failed."))??;
     Ok((StatusCode::CREATED, Json(result)).into_response())
+}
+/// Receipts written before schema 11 hold an asset without the fields added since.
+fn complete_stored_asset(body: &mut serde_json::Value) {
+    if let Some(asset) = body.as_object_mut() {
+        for (field, value) in [
+            ("archivedAt", serde_json::Value::Null),
+            ("origin", json!("upload")),
+            ("thumbnailUrl", serde_json::Value::Null),
+        ] {
+            asset.entry(field).or_insert(value);
+        }
+    }
 }
 pub fn publish(app: &App, id: &str) -> ApiResult<serde_json::Value> {
     if uuid::Uuid::parse_str(id).is_err() {
@@ -568,7 +583,7 @@ pub fn publish(app: &App, id: &str) -> ApiResult<serde_json::Value> {
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let timestamp = now();
     tx.execute(
-        "INSERT INTO assets VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO assets(id,relative_path,name,asset_type,extension,size_bytes,revision,available,discovered_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8) ON CONFLICT(id) DO NOTHING",
         params![
             id,
             format!("uploads/{id}.{extension}"),
@@ -588,21 +603,11 @@ pub fn publish(app: &App, id: &str) -> ApiResult<serde_json::Value> {
         )?;
     }
     tx.execute("UPDATE library SET generation=generation+1", [])?;
-    let asset = library::Asset {
-        id: id.into(),
-        relative_path: format!("uploads/{id}.{extension}"),
-        name,
-        asset_type: library::asset_type(&extension).unwrap_or("unknown").into(),
-        extension,
-        size_bytes: size as u64,
-        revision,
-        available: true,
-        discovered_at: timestamp.clone(),
-        updated_at: timestamp,
-    };
+    tx.execute("UPDATE uploads SET stage='done' WHERE id=?1", [id])?;
+    let mut asset = library::get_in(&tx, id)?.ok_or_else(ApiError::conflict)?;
+    crate::thumbnails::attach(app, &tx, &mut asset)?;
     let body = serde_json::to_value(asset).map_err(|_| ApiError::validation())?;
     receipts::finish_in(&tx, &principal, "POST /api/v1/assets", &key, 201, &body)?;
-    tx.execute("UPDATE uploads SET stage='done' WHERE id=?1", [id])?;
     tx.commit()?;
     cleanup_optional_file(&directory, &temporary)?;
     cleanup_optional_file(&directory, &manifest)?;
@@ -703,7 +708,7 @@ pub fn recover(app: &App) -> ApiResult<()> {
     // Unresolved DB-only claims have no committed effect; keep each receipt and report uncertainty.
     let pending = {
         let mut statement = db.prepare(
-            "SELECT principal,route,key FROM receipts WHERE status IS NULL OR outcome IS NULL",
+            "SELECT principal,route,key FROM receipts WHERE (status IS NULL OR outcome IS NULL) AND route NOT IN (SELECT 'DELETE /api/v1/assets/' || id FROM assets WHERE delete_requested_at IS NOT NULL AND deleted_at IS NULL)",
         )?;
         statement
             .query_map([], |r| {

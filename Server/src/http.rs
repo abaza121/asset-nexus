@@ -65,6 +65,7 @@ impl RunningServer {
             file_slots: Arc::new(tokio::sync::Semaphore::new(16)),
             _lease: lease,
         });
+        crate::lifecycle::recover(&app)?;
         crate::uploads::recover(&app)?;
         crate::capture::recover(&app)?;
         let scan_app = app.clone();
@@ -177,7 +178,19 @@ pub fn routes(app: Arc<App>) -> Router {
                 axum::extract::DefaultBodyLimit::max(150 * 1024 * 1024 + 64 * 1024),
             ),
         )
-        .route("/api/v1/assets/{id}", get(library_detail))
+        .route(
+            "/api/v1/assets/{id}",
+            get(library_detail).delete(crate::lifecycle::delete),
+        )
+        .route(
+            "/api/v1/assets/{id}/archive",
+            axum::routing::post(crate::lifecycle::archive),
+        )
+        .route(
+            "/api/v1/assets/{id}/restore",
+            axum::routing::post(crate::lifecycle::restore),
+        )
+        .route("/api/v1/assets/lookup", axum::routing::post(library_lookup))
         .fallback(crate::static_files::fallback)
         .method_not_allowed_fallback(|| async {
             ApiError::new(405, "METHOD_NOT_ALLOWED", "Method is not supported.")
@@ -193,6 +206,7 @@ struct ListQuery {
     kind: Option<String>,
     page: Option<u32>,
     page_size: Option<u32>,
+    archived: Option<String>,
 }
 async fn library_list(
     State(app): State<Arc<App>>,
@@ -214,16 +228,22 @@ async fn library_list(
             .kind
             .as_ref()
             .is_some_and(|v| !["model", "image", "audio"].contains(&v.as_str()))
+        || query
+            .archived
+            .as_ref()
+            .is_some_and(|v| !["exclude", "only"].contains(&v.as_str()))
     {
         return Err(ApiError::validation());
     }
-    Ok(Json(crate::library::list(
-        &app.store,
-        &q,
-        query.kind.as_deref(),
-        page,
-        size,
-    )?))
+    // Agents only ever see assets that are not archived, whatever they ask for.
+    let archived = principal.role == "admin" && query.archived.as_deref() == Some("only");
+    let mut result =
+        crate::library::list_scoped(&app.store, &q, query.kind.as_deref(), archived, page, size)?;
+    let db = app.store.connect()?;
+    for asset in &mut result.items {
+        crate::thumbnails::attach(&app, &db, asset)?;
+    }
+    Ok(Json(result))
 }
 async fn library_detail(
     State(app): State<Arc<App>>,
@@ -231,9 +251,34 @@ async fn library_detail(
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ApiResult<Json<crate::library::Asset>> {
     auth::require(&principal, &["admin", "agent"])?;
-    Ok(Json(
-        crate::library::get(&app.store, &id)?.ok_or_else(ApiError::not_found)?,
-    ))
+    let mut asset = crate::library::get(&app.store, &id)?.ok_or_else(ApiError::not_found)?;
+    crate::thumbnails::attach(&app, &app.store.connect()?, &mut asset)?;
+    Ok(Json(asset))
+}
+const LOOKUP_LIMIT: usize = 200;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LookupRequest {
+    revisions: Vec<String>,
+}
+async fn library_lookup(
+    State(app): State<Arc<App>>,
+    Extension(principal): Extension<Principal>,
+    request: axum::extract::Request,
+) -> ApiResult<Json<serde_json::Value>> {
+    auth::require(&principal, &["admin"])?;
+    let input: LookupRequest = json_body(request).await?;
+    let valid = |revision: &String| {
+        revision.len() == 64
+            && revision
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if !(1..=LOOKUP_LIMIT).contains(&input.revisions.len()) || !input.revisions.iter().all(valid) {
+        return Err(ApiError::validation());
+    }
+    let matches = crate::library::lookup(&app.store, &input.revisions)?;
+    Ok(Json(serde_json::json!({ "matches": matches })))
 }
 pub async fn json_body<T: serde::de::DeserializeOwned>(
     request: axum::extract::Request,

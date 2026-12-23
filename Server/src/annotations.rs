@@ -260,7 +260,7 @@ pub fn suggestion(db: &rusqlite::Connection, id: &str, actor: &Principal) -> Api
         reviewer: Option<String>,
         reviewed_at: Option<String>,
     }
-    let record=db.query_row("SELECT asset_id,revision,annotation_version,agent,model,tags,description,confidence,status,created_at,reviewer,reviewed_at FROM suggestions WHERE id=?1 AND (?2='admin' OR agent=?3)",params![id,actor.role,actor.id],|r|Ok(Record{asset_id:r.get(0)?,revision:r.get(1)?,version:r.get(2)?,agent:r.get(3)?,model:r.get(4)?,tags:r.get(5)?,description:r.get(6)?,confidence:r.get(7)?,status:r.get(8)?,time:r.get(9)?,reviewer:r.get(10)?,reviewed_at:r.get(11)?})).optional()?.ok_or_else(ApiError::not_found)?;
+    let record=db.query_row("SELECT asset_id,revision,annotation_version,agent,model,tags,description,confidence,status,created_at,reviewer,reviewed_at FROM suggestions WHERE id=?1 AND (?2='admin' OR agent=?3) AND asset_id NOT IN (SELECT id FROM assets WHERE deleted_at IS NOT NULL)",params![id,actor.role,actor.id],|r|Ok(Record{asset_id:r.get(0)?,revision:r.get(1)?,version:r.get(2)?,agent:r.get(3)?,model:r.get(4)?,tags:r.get(5)?,description:r.get(6)?,confidence:r.get(7)?,status:r.get(8)?,time:r.get(9)?,reviewer:r.get(10)?,reviewed_at:r.get(11)?})).optional()?.ok_or_else(ApiError::not_found)?;
     let Record {
         asset_id,
         revision,
@@ -320,6 +320,9 @@ pub async fn suggest(
         &key,
         &value,
         |db| {
+            if library::get_in(db, &id)?.is_some_and(|asset| asset.archived_at.is_some()) {
+                return Err(ApiError::archived());
+            }
             precondition(
                 &app,
                 db,
@@ -396,7 +399,7 @@ pub async fn suggestions(
         return Err(ApiError::validation());
     }
     let db = app.store.connect()?;
-    let mut statement=db.prepare("SELECT id FROM suggestions WHERE (?1='admin' OR agent=?2) AND (?3 IS NULL OR status=?3) AND (?4 IS NULL OR asset_id=?4) ORDER BY created_at,id")?;
+    let mut statement=db.prepare("SELECT id FROM suggestions WHERE (?1='admin' OR agent=?2) AND (?3 IS NULL OR status=?3) AND (?4 IS NULL OR asset_id=?4) AND asset_id NOT IN (SELECT id FROM assets WHERE deleted_at IS NOT NULL) ORDER BY created_at,id")?;
     let ids = statement
         .query_map(
             params![actor.role, actor.id, query.status, query.asset_id],
