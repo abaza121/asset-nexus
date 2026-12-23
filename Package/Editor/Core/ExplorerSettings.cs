@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     [FilePath("ProjectSettings/AssetExplorerSettings.asset", FilePathAttribute.Location.ProjectFolder)]
     public sealed class ExplorerSettings : ScriptableSingleton<ExplorerSettings>
@@ -9,6 +9,7 @@ namespace Example.AssetExplorer
         public string LocalFolder = "";
         public string HostedManifestUrl = "";
         public bool AllowRemoteImports;
+        public string BlenderExecutablePath = "";
 
         public string EffectiveLocalFolder =>
             string.IsNullOrWhiteSpace(LocalFolder) ? Application.dataPath : LocalFolder;

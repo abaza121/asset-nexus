@@ -1,12 +1,16 @@
 # Capability map: local asset library, admin panel, and AI annotation
 
-Status: module boundaries and frontend stack approved by the user on 2026-11-15 ("yes sounds good"). Detailed module specifications are proposed for review; implementation has not started.
+Status: module boundaries and frontend stack approved by the user on 2026-11-15 ("yes sounds good"). Detailed module specifications are proposed for review; implementation had not started at that planning date (see the implementation status update below).
 
 Date: 2026-11-14.
 
+Implementation status update (2026-12-17): the local service, admin panel, capture worker, agent API and Unity hosted-provider integration are implemented and verified on this machine; see the [implementation record](Docs/log-2026-11-15-rust-admin-implementation.md), the [current bulk-release checklist](tasks/bulk-release/todo.md), [Server README](Server/README.md) and [Admin README](Admin/README.md), with verification reports under local `TestResults/rust-admin/` and `TestResults/bulk-release/`. Module ids and module specifications below remain the approved boundaries.
+
+Release identity update (2026-12-23): package `com.sahara.asset-nexus` (Asset Nexus), namespace `Sahara.AssetNexus`, MIT license, Windows-only first release tested on Windows 11, existing storage paths kept; see the [release migration record](Docs/log-2026-12-23-f2-release-decisions-and-migration.md). AI auto-tagging has run live only with a local LM Studio model on six sample assets. Deferred/not claimed: live cloud AI, asset rename/move identity migration, LAN/TLS/remote access, hard process-memory isolation, archive/script import, Unity CI execution and publishing.
+
 ## Confirmed intent
 
-- A Rust server scans local asset folders and is accessible through Unity Asset Explorer.
+- A Rust server scans local asset folders and is accessible through the Asset Nexus window in Unity.
 - The service is reachable only on this computer through loopback HTTP.
 - An admin panel allows adding/managing assets and annotating them. Interpret the user's phrase "we can assets" as adding/managing assets; exact ingest operations remain to be specified.
 - An AI can connect, obtain screenshots of assets, and submit tags/annotations.
@@ -51,4 +55,6 @@ Keep catalog reads compatible with the existing Unity URL policy and 5/2/150 MiB
 
 Confirmed choices above do not need reconfirmation. The user approved the module split and React stack on 2026-11-15. File uploads, persistence, mutable catalog projection, and generated captures intentionally replace the corresponding read-only/deferred assumptions in the earlier provider proposal. Detailed module specifications are the next review artifact. No application code, dependencies, or asset data are changed by this map.
 
-Planning was subsequently requested explicitly. The user selected [tasks/rust-admin/plan.md](tasks/rust-admin/plan.md) and [tasks/rust-admin/todo.md](tasks/rust-admin/todo.md) because the default task files contain unfinished dependency-import work. These are the plan and authoritative task target for the Rust/admin initiative; implementation remains pending review.
+Planning was subsequently requested explicitly. The user selected a separate destination for the Rust/admin plan and checklist because the default task files contained unfinished dependency-import work; those original task files are no longer present. The historical authorization is recorded in the [planning record](Docs/log-2026-11-15-rust-admin-planning.md), the delivered Rust/admin work in the [implementation record](Docs/log-2026-11-15-rust-admin-implementation.md), and the current bulk-release plan and checklist are [tasks/bulk-release/plan.md](tasks/bulk-release/plan.md) and [tasks/bulk-release/todo.md](tasks/bulk-release/todo.md); the 2026-11-15 sentence about implementation remaining pending review is historical.
+
+Status update (2026-12-17): implementation and local verification have since been completed for T01-T39 and checkpoints C01-C13; the planning sentences above describe the 2026-11-15 review state and are preserved as historical context, not the current completion status. See the [execution record](Docs/log-2026-11-15-rust-admin-implementation.md).

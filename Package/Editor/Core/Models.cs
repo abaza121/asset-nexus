@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     [Serializable]
     public sealed class CatalogAsset

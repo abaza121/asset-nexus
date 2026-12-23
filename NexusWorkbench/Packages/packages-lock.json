@@ -1,7 +1,7 @@
 {
   "dependencies": {
-    "com.example.asset-explorer": {
-      "version": "file:C:/Unity Projects/asset-nexus/Package",
+    "com.sahara.asset-nexus": {
+      "version": "file:../../Package",
       "depth": 0,
       "source": "local",
       "dependencies": {

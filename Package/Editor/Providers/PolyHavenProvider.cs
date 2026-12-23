@@ -5,14 +5,27 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
-    public sealed class PolyHavenProvider : IAssetCatalogProvider
+    public sealed class PolyHavenProvider : IAssetCatalogProvider, ICacheInvalidatingProvider
     {
+        private readonly string assetsUrl;
+        private readonly object cacheLock = new object();
         private List<CatalogAsset> cached;
         private DateTime nextFetchUtc;
+        private int cacheGeneration;
         public string Id => "polyhaven";
         public string DisplayName => "Poly Haven (CC0)";
+
+        public PolyHavenProvider() : this("https://api.polyhaven.com/assets")
+        {
+        }
+
+        internal PolyHavenProvider(string assetsUrl)
+        {
+            CatalogClient.ValidateUrl(assetsUrl);
+            this.assetsUrl = assetsUrl;
+        }
 
         private static CatalogAsset Parse(string id, JObject item)
         {
@@ -34,14 +47,38 @@ namespace Example.AssetExplorer
             return asset;
         }
 
+        public void InvalidateCache()
+        {
+            lock (cacheLock)
+            {
+                cached = null;
+                nextFetchUtc = default(DateTime);
+                cacheGeneration++;
+            }
+        }
+
         private async Task<List<CatalogAsset>> LoadAsync(CancellationToken ct)
         {
-            if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
-            var data = JObject.Parse(await CatalogClient.GetJsonAsync("https://api.polyhaven.com/assets", ct).ConfigureAwait(false));
-            cached = data.Properties().Where(p => p.Value is JObject)
+            int generation;
+            lock (cacheLock)
+            {
+                if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
+                generation = cacheGeneration;
+            }
+            var json = await CatalogClient.GetJsonAsync(assetsUrl, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var data = JObject.Parse(json);
+            var items = data.Properties().Where(p => p.Value is JObject)
                 .Select(p => Parse(p.Name, (JObject)p.Value)).ToList();
-            nextFetchUtc = DateTime.UtcNow.AddMinutes(20);
-            return cached;
+            lock (cacheLock)
+            {
+                if (generation == cacheGeneration)
+                {
+                    cached = items;
+                    nextFetchUtc = DateTime.UtcNow.AddMinutes(20);
+                }
+            }
+            return items;
         }
 
         public async Task<IReadOnlyList<CatalogAsset>> SearchAsync(AssetSearchQuery query, CancellationToken ct)
@@ -65,8 +102,13 @@ namespace Example.AssetExplorer
 
         public async Task<IReadOnlyList<AssetVariant>> GetVariantsAsync(string id, CancellationToken ct)
         {
-            var tree = JToken.Parse(await CatalogClient.GetJsonAsync(
+            return ParseVariants(await CatalogClient.GetJsonAsync(
                 "https://api.polyhaven.com/files/" + Uri.EscapeDataString(id), ct).ConfigureAwait(false));
+        }
+
+        internal static List<AssetVariant> ParseVariants(string json)
+        {
+            var tree = JToken.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             var result = new List<AssetVariant>();
             Traverse(tree, new List<string>(), result);
             return result;
@@ -75,20 +117,34 @@ namespace Example.AssetExplorer
         private static void Traverse(JToken token, List<string> keys, List<AssetVariant> output)
         {
             if (!(token is JObject obj)) return;
-            if (obj["url"]?.Type == JTokenType.String)
+            if (obj.Property("url") != null)
             {
-                var url = (string)obj["url"];
-                var path = new Uri(url).AbsolutePath;
-                string extension = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-                output.Add(new AssetVariant
+                var variant = new AssetVariant
                 {
                     Id = string.Join("/", keys),
-                    Format = extension,
-                    DownloadUrl = url,
-                    SizeBytes = (long?)obj["size"],
-                    HasDependencies = (obj["include"] is JArray inc && inc.Count > 0) ||
-                                      (obj["include"] is JObject deps && deps.Count > 0)
-                });
+                    HasDependencies = obj.Property("include") != null
+                };
+                try
+                {
+                    string url = obj["url"]?.Type == JTokenType.String ? (string)obj["url"] : "";
+                    var primary = DependencyMetadata.ReadFile(obj, DependencyMetadata.DefaultPath(url), value => value, "size");
+                    DependencyMetadata.SetPrimary(variant, primary);
+                    variant.Format = System.IO.Path.GetExtension(primary.RelativePath).TrimStart('.').ToLowerInvariant();
+                    if (obj.Property("include") != null)
+                    {
+                        if (!(obj["include"] is JObject include)) throw new FormatException("Poly Haven include must be a relative-path file object.");
+                        variant.HasDependencies = include.Count > 0;
+                        foreach (var companion in include.Properties())
+                        {
+                            if (!(companion.Value is JObject file)) throw new FormatException("Malformed include file: " + companion.Name);
+                            variant.Dependencies.Add(DependencyMetadata.ReadFile(file, companion.Name, value => value, "size"));
+                        }
+                    }
+                    ImportPlan.Create(variant);
+                }
+                catch (Exception error) when (error is ArgumentException || error is FormatException || error is InvalidOperationException || error is OverflowException)
+                { variant.DependencyError = "Unresolved Poly Haven variant: " + error.Message; }
+                output.Add(variant);
                 return;
             }
             foreach (var property in obj.Properties())

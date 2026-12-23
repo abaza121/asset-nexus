@@ -1,0 +1,2 @@
+﻿import {Button} from './button';
+export function CaptureAction({supported,pending,onCapture,onCancel,active}:{supported:boolean;pending:boolean;onCapture:()=>void;onCancel:()=>void;active:boolean}){return <div className="actions"><Button variant="outline" disabled={!supported||pending||active} onClick={onCapture}>Capture asset</Button>{active&&<Button variant="outline" onClick={onCancel}>Cancel capture</Button>}</div>;}

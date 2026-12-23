@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "name": "Dependency Import Example",
+  "assets": [
+    {
+      "id": "textured-crate",
+      "name": "Textured Crate",
+      "type": "model",
+      "license": "CC0-1.0",
+      "downloads": [
+        {
+          "path": "crate.obj",
+          "url": "crate.obj",
+          "sizeBytes": 360,
+          "md5": "e4c2fd55c2af1c6b172979180687c034",
+          "id": "obj-textured",
+          "format": "obj",
+          "dependencies": [
+            {
+              "path": "materials/crate.mtl",
+              "url": "materials/crate.mtl",
+              "sizeBytes": 63,
+              "md5": "33888e3eeacbba9de70ecea1882ed263"
+            },
+            {
+              "path": "textures/base_color.png",
+              "url": "textures/base_color.png",
+              "sizeBytes": 74,
+              "md5": "afff6565b7a3030cde18dda17c4f02b7"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+CREATE TABLE annotations (asset_id TEXT PRIMARY KEY REFERENCES assets(id),revision TEXT NOT NULL,version INTEGER NOT NULL,tags TEXT NOT NULL,description TEXT NOT NULL,reviewer TEXT NOT NULL REFERENCES tokens(id),updated_at TEXT NOT NULL);
+CREATE TABLE history (id TEXT PRIMARY KEY,asset_id TEXT NOT NULL REFERENCES assets(id),action TEXT NOT NULL,actor TEXT NOT NULL REFERENCES tokens(id),old_value TEXT NOT NULL,new_value TEXT NOT NULL,suggestion_id TEXT,created_at TEXT NOT NULL);
