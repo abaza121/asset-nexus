@@ -1,7 +1,7 @@
 import {
   DEFAULT_MODELS,
   DEFAULT_MODEL_SERVER,
-  MODEL_PROMPT,
+  LMSTUDIO_PROMPT,
   type ModelAvailability,
   type ModelFailure,
   type ModelImage,
@@ -9,7 +9,7 @@ import {
   type VisionModel,
 } from './model.ts';
 
-const MAX_OUTPUT_TOKENS = 1024;
+const MAX_OUTPUT_TOKENS = 600;
 const DEFAULT_REQUEST_TIMEOUT_MS = 180_000;
 const DEFAULT_LIST_TIMEOUT_MS = 15_000;
 
@@ -300,7 +300,7 @@ export function createLmStudioModel(options: LmStudioOptions = {}): VisionModel 
                 type: 'image_url',
                 image_url: { url: 'data:image/png;base64,' + Buffer.from(image.bytes).toString('base64') },
               })),
-              { type: 'text', text: MODEL_PROMPT },
+              { type: 'text', text: LMSTUDIO_PROMPT },
             ],
           },
         ],
@@ -315,8 +315,8 @@ export function createLmStudioModel(options: LmStudioOptions = {}): VisionModel 
             schema: {
               type: 'object',
               properties: {
-                tags: { type: 'array', items: { type: 'string' } },
-                description: { type: 'string' },
+                tags: { type: 'array', items: { type: 'string', maxLength: 40 }, minItems: 1, maxItems: 12 },
+                description: { type: 'string', maxLength: 400 },
                 confidence: { type: 'number' },
               },
               required: ['tags', 'description', 'confidence'],

@@ -411,6 +411,7 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
   let outputTokens = 0;
   let fatalStop: string | undefined = undefined;
   let consecutiveServerErrors = 0;
+  const failureReasons: string[] = [];
   for (let itemIndex = 0; itemIndex < selected.length; itemIndex++) {
     const item = selected[itemIndex];
     if (fatalStop) {
@@ -422,6 +423,7 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
     const elapsedSeconds = () => ((Date.now() - itemStarted) / 1000).toFixed(1);
     const fail = (reason: string) => {
       failed++;
+      failureReasons.push(reason);
       output('Failed ' + item.label + ': ' + reason + ' (' + elapsedSeconds() + ' s)');
     };
     output('Processing ' + item.label + ' (' + (itemIndex + 1) + '/' + selected.length + ')...');
@@ -435,10 +437,10 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
         const currentAsset = parseAgentAsset(await client.request('/api/v1/assets/' + encodeURIComponent(item.asset.id)));
         const currentAnnotation = await readAnnotation(client, item.asset.id);
         if (currentAsset.revision !== entry.assetRevision || currentAnnotation.version !== entry.expectedVersion) {
-          output('Failed ' + item.label + ': asset revision or annotation version changed since the saved result; nothing submitted. Run the tool again to start fresh for this asset. (' + elapsedSeconds() + ' s)');
+          const reason = 'asset revision or annotation version changed since the saved result; nothing submitted. Run the tool again to start fresh for this asset.';
+          fail(reason);
           delete state.entries[key];
           await saveState(config.stateFile, state);
-          failed++;
           continue;
         }
       } catch (error) {
@@ -523,14 +525,12 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
       });
     } catch (error) {
       if (error instanceof AgentClientError && error.status === 409) {
-        output('Failed ' + item.label + ': asset or annotation changed before capture; nothing submitted. Run the tool again to start fresh.');
+        fail('asset or annotation changed before capture; nothing submitted. Run the tool again to start fresh.');
         delete state.entries[key];
         await saveState(config.stateFile, state);
-      } else {
-        fail(error instanceof Error ? error.message : 'Capture request failed.');
         continue;
       }
-      failed++;
+      fail(error instanceof Error ? error.message : 'Capture request failed.');
       continue;
     }
     if (job.status !== 'succeeded' || !job.manifest || job.assetRevision !== item.asset.revision) {
@@ -570,6 +570,7 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
     const outcome = result.outcome;
     if (!outcome.ok) {
       failed++;
+      failureReasons.push(outcome.reason);
       output('Failed ' + item.label + ': ' + outcome.reason + ' (' + elapsedSeconds() + ' s)');
       if (outcome.kind === 'server_error' && !outcome.fatal) {
         consecutiveServerErrors++;
@@ -623,6 +624,21 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
   output('Output tokens: ' + outputTokens);
   if (provider === 'anthropic') {
     output('See Anthropic pricing (prices change): https://platform.claude.com/docs/en/about-claude/pricing');
+  }
+  if (failed > 0) {
+    const counts = new Map<string, number>();
+    for (const reason of failureReasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    let commonReason = '';
+    let commonCount = 0;
+    for (const [reason, count] of counts) {
+      if (count > commonCount) {
+        commonReason = reason;
+        commonCount = count;
+      }
+    }
+    if (commonReason && (commonCount === selected.length || commonCount * 2 > selected.length)) {
+      output((commonCount === selected.length ? 'All' : 'Most') + ' selected assets failed for the same reason: ' + commonReason + ' Try another model or check the reason above.');
+    }
   }
   const exitCode = fatalStop || failed > 0 ? 1 : 0;
   return { exitCode, submitted, skipped: skippedCount, failed, inputTokens, outputTokens, fatalStop, notInspected };

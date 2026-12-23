@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -8,11 +8,14 @@ import { startService, type Service } from '../e2e/fixture.ts';
 import { startWorker } from '../e2e/agent-fixture.ts';
 
 const ADMIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const WORKSPACE_ROOT = resolve(ADMIN_ROOT, '..');
+const DEPENDENCY_FIXTURES = resolve(WORKSPACE_ROOT, 'Package/Samples~/HostedCatalog/Dependencies');
 
 const USAGE = `Usage: node --import ./Admin/node_modules/tsx/dist/loader.mjs Admin/scripts/lmstudio-live-test.ts [options]
 
 Runs the opt-in auto-tagger against a fresh disposable library with 6 varied assets
-(OBJ, FBX, images and a generated pyramid OBJ). Start LM Studio, load an image-capable
+(textured repository crate OBJ with MTL and diffuse texture, FBX, images and a generated
+pyramid OBJ). Start LM Studio, load an image-capable
 model and start its local API server first; this script never starts LM Studio or runs lms.
 
 Options:
@@ -75,8 +78,13 @@ async function main(): Promise<void> {
   try {
     service = await startService({
       beforeStart: async (_directory, root) => {
+        await rm(join(root, 'crate.obj'), { force: true });
+        await mkdir(join(root, 'materials'), { recursive: true });
+        await mkdir(join(root, 'textures'), { recursive: true });
+        await copyFile(join(DEPENDENCY_FIXTURES, 'crate.obj'), join(root, 'textured_crate.obj'));
+        await copyFile(join(DEPENDENCY_FIXTURES, 'materials', 'crate.mtl'), join(root, 'materials', 'crate.mtl'));
+        await copyFile(join(DEPENDENCY_FIXTURES, 'textures', 'base_color.png'), join(root, 'textures', 'base_color.png'));
         await writeFile(join(root, 'icon.png'), solidPng(48, 48, [59, 130, 246]));
-        await writeFile(join(root, 'swatch.png'), solidPng(64, 64, [200, 165, 106]));
         await writeFile(
           join(root, 'pyramid.obj'),
           Buffer.from('o Pyramid\nv -0.5 0 -0.5\nv 0.5 0 -0.5\nv 0.5 0 0.5\nv -0.5 0 0.5\nv 0 1 0\nf 1 2 3 4\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\n'),

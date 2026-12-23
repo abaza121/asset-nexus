@@ -1182,7 +1182,7 @@ describe('LM Studio provider and local-model workflow', () => {
       const chatRequests = mock.requests.filter(request => request.path === '/v1/chat/completions');
       expect(chatRequests).toHaveLength(1);
       expect(chatRequests[0].headers.authorization).toBe('Bearer lm-dummy-secret-never-log');
-      expect(chatRequests[0].body).toMatchObject({ model: 'qwen/qwen3-vl-4b', temperature: 0, max_tokens: 1024, stream: false });
+      expect(chatRequests[0].body).toMatchObject({ model: 'qwen/qwen3-vl-4b', temperature: 0, max_tokens: 600, stream: false });
       const rerun = await runCore([asset.id], statePath, () => {
         throw new Error('A rerun with the recorded suggestion must not construct a model.');
       }, { provider: 'lmstudio', consentSendImages: false });
@@ -1365,7 +1365,9 @@ describe('LM Studio provider and local-model workflow', () => {
     const cutState = await preloadState('lm-cutoff-state', cutAsset, cutCapture);
     const cutMock = await startMockLmStudio(recorded => {
       if (recorded.path === '/api/v1/models') return { body: lmModels([{ key: 'qwen/qwen3-vl-4b' }]) };
-      if (recorded.path === '/v1/chat/completions') return { body: lmCompletion('{"tags":["cut', 'qwen/qwen3-vl-4b', 'length') };
+      if (recorded.path === '/v1/chat/completions') {
+        return { body: lmCompletion(JSON.stringify({ tags: ['partial', 'cut'], description: 'Partial description.', confidence: 0.7 }), 'qwen/qwen3-vl-4b', 'length') };
+      }
       return { status: 404, body: {} };
     });
     try {
@@ -1374,10 +1376,42 @@ describe('LM Studio provider and local-model workflow', () => {
       expect(cutMock.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(2);
       expect(cut.output).toMatch(/cut off|max_tokens/i);
       expect(await pendingSuggestions(cutAsset.id)).toHaveLength(0);
+      const cutStateAfter = await loadState(cutState, service.origin);
+      const cutEntry = cutStateAfter.entries[stateKey(cutAsset.id, cutAsset.revision)];
+      expect(cutEntry.validated).toBeUndefined();
+      expect(cutEntry.suggestionId).toBeUndefined();
     } finally {
       await cutMock.close();
     }
   }, 120000);
+
+  it('reports one common failure reason for most or all selected assets and suggests another model', async () => {
+    const first = await freshAsset('lm-major-a');
+    const second = await freshAsset('lm-major-b');
+    const third = await freshAsset('lm-major-c');
+    const firstCapture = await prepareCapture(first);
+    const secondCapture = await prepareCapture(second);
+    const thirdCapture = await prepareCapture(third);
+    const majorityState = await preloadStateMany('lm-majority-state', [
+      { asset: first, captureId: firstCapture },
+      { asset: second, captureId: secondCapture },
+      { asset: third, captureId: thirdCapture },
+    ]);
+    const reason = 'Model output was cut off.';
+    const majorityFake = fakeModel(call => call === 2 ? success({ tags: ['ok'], description: 'Okay.', confidence: 0.5, model: 'test-model' }) : failure('max_tokens', { reason }));
+    const majority = await runCore([first.id, second.id, third.id], majorityState, majorityFake.createModel, { provider: 'lmstudio', model: 'test-model', consentSendImages: false });
+    expect(majority.result).toMatchObject({ exitCode: 1, submitted: 1, failed: 2, skipped: 0 });
+    expect(majority.output).toContain('Most selected assets failed for the same reason: ' + reason + ' Try another model or check the reason above.');
+
+    const allState = await preloadStateMany('lm-all-failed-state', [
+      { asset: first, captureId: firstCapture },
+      { asset: second, captureId: secondCapture },
+    ]);
+    const allFake = fakeModel(failure('max_tokens', { reason }));
+    const all = await runCore([first.id, second.id], allState, allFake.createModel, { provider: 'lmstudio', model: 'test-model', consentSendImages: false });
+    expect(all.result).toMatchObject({ exitCode: 1, submitted: 0, failed: 2 });
+    expect(all.output).toContain('All selected assets failed for the same reason: ' + reason + ' Try another model or check the reason above.');
+  }, 60000);
 
   it('keeps the existing validation as the last word on LM Studio output', async () => {
     const asset = await freshAsset('lm-invalid');
