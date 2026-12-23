@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -22,7 +23,7 @@ namespace Example.AssetExplorer
         private const float CompactItemHeight = 30;
         private const string CurationScopeLabel = "Fetched results only (max 250)";
         private const string CurationScopeTooltip = "Filters only the assets fetched by the last search (up to 250). It does not search or filter every asset in the providers.";
-        private const string CompactViewTooltip = "Toggle between detailed list rows and compact cards; virtualization and single selection are preserved.";
+        private const string CompactViewTooltip = "Toggle between detailed list rows and compact cards; virtualization and selection are preserved.";
         private static readonly string[] SortChoices = { "Name", "Type", "Provider" };
         private ListView browser;
         private VisualElement detailPane;
@@ -33,8 +34,37 @@ namespace Example.AssetExplorer
         private TextField queryField;
         private Label statusLabel;
         private CatalogAsset selected;
+        private readonly List<CatalogAsset> selectedAssets = new List<CatalogAsset>();
+        private int selectionAnchorIndex = -1;
+        private int selectionFocusIndex = -1;
+        private List<string> rememberedSelection = new List<string>();
+        private Button searchButton;
+        private Button refreshButton;
+        private Button applySettingsButton;
+        private Label batchHeaderLabel;
+        private Label batchLimitLabel;
+        private BatchImport currentBatch;
+        private CancellationTokenSource batchCts;
+        private Action<BatchImportItem> batchItemHandler;
+        private Action batchStateHandler;
+        private Dictionary<BatchImportItem, BatchRowControls> batchRows;
+        private Label batchStatusLabel;
+        private Label batchSummaryLabel;
+        private Button batchImportButton;
+        private Button batchCancelButton;
+        private bool suppressBatchCallbacks;
         private bool compactView;
         private bool suppressSelectionNotifications;
+
+        private sealed class BatchRowControls
+        {
+            public BatchImportItem Item;
+            public VisualElement Root;
+            public DropdownField Variant;
+            public Label Files;
+            public Label Reason;
+            public Button Remove;
+        }
         private string importDestination = "Assets/ImportedCatalog";
         private ImportRecordStore importRecordStore;
 
@@ -47,6 +77,7 @@ namespace Example.AssetExplorer
 
         private void OnDisable()
         {
+            CancelBatch();
             searchCts?.Cancel();
             searchCts?.Dispose();
             searchCts = null;
@@ -73,13 +104,15 @@ namespace Example.AssetExplorer
             header.Add(queryField);
             providerFilter = new DropdownField { style = { width = 175, marginLeft = 6 } };
             header.Add(providerFilter);
-            header.Add(new Button(() => { _ = RefreshAsync(false); }) { text = "Search" });
-            header.Add(new Button(() => { _ = RefreshAsync(true); })
+            searchButton = new Button(() => { _ = RefreshAsync(false); }) { text = "Search" };
+            header.Add(searchButton);
+            refreshButton = new Button(() => { _ = RefreshAsync(true); })
             {
                 text = "Refresh",
                 name = "refreshCatalog",
                 tooltip = "Bypass provider caches and fetch fresh catalog data"
-            });
+            };
+            header.Add(refreshButton);
             root.Add(header);
 
             var toolbar = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, paddingLeft = 8, paddingRight = 8, paddingBottom = 4 } };
@@ -141,7 +174,7 @@ namespace Example.AssetExplorer
             var blenderStatus = new Label(BlenderToolchain.Describe(BlenderToolchain.GetStatus())) { name = "blenderStatus" };
             blenderStatus.style.whiteSpace = WhiteSpace.Normal;
             settings.Add(blenderStatus);
-            settings.Add(new Button(() =>
+            applySettingsButton = new Button(() =>
             {
                 var config = ExplorerSettings.instance;
                 config.LocalFolder = localFolder.value.Trim();
@@ -153,7 +186,8 @@ namespace Example.AssetExplorer
                 blenderStatus.text = BlenderToolchain.Describe(BlenderToolchain.GetStatus());
                 try { service = CatalogService.CreateConfigured(); RebuildProviderDropdown(); _ = RefreshAsync(false); }
                 catch (Exception ex) { EditorUtility.DisplayDialog("Invalid provider settings", ex.Message, "OK"); }
-            }) { text = "Apply provider settings" });
+            }) { text = "Apply provider settings" };
+            settings.Add(applySettingsButton);
             root.Add(settings);
 
             var content = new VisualElement { style = { flexDirection = FlexDirection.Row, flexGrow = 1 } };
@@ -161,17 +195,15 @@ namespace Example.AssetExplorer
             browser = new ListView
             {
                 fixedItemHeight = compactView ? CompactItemHeight : DetailedItemHeight,
-                selectionType = SelectionType.Single,
+                selectionType = SelectionType.Multiple,
                 style = { flexGrow = 1, minWidth = 225 }
             };
             ConfigureBrowser();
+            browser.RegisterCallback<KeyDownEvent>(OnBrowserKeyDown, TrickleDown.TrickleDown);
             browser.selectedIndicesChanged += indices =>
             {
                 if (suppressSelectionNotifications || this == null || browser == null) return;
-                int i = -1;
-                foreach (var index in indices) { i = index; break; }
-                selected = i >= 0 && i < assets.Count ? assets[i] : null;
-                BuildDetails();
+                ApplyBrowserSelection(indices);
             };
             content.Add(browser);
 
@@ -249,11 +281,14 @@ namespace Example.AssetExplorer
             compactView = compact;
             if (compactViewToggle != null && compactViewToggle.value != compact)
                 compactViewToggle.SetValueWithoutNotify(compact);
+            var keepIds = CurrentSelectedIds();
             ConfigureBrowser();
-            RestoreSelection(selected?.GlobalId);
+            RestoreSelection(keepIds);
         }
 
-        private void ApplyCurationFilter()
+        private void ApplyCurationFilter() => ApplyCurationFilterAndRestore(CurrentSelectedIds());
+
+        private void ApplyCurationFilterAndRestore(IEnumerable<string> keepIds)
         {
             if (browser == null || curationFilter == null || this == null) return;
             var store = AnnotationStore.Current;
@@ -266,7 +301,187 @@ namespace Example.AssetExplorer
             assets = SortAssets(filtered, sortMode);
             browser.itemsSource = assets;
             browser.Rebuild();
-            RestoreSelection(selected?.GlobalId);
+            RestoreSelection(keepIds);
+        }
+
+        private List<string> CurrentSelectedIds()
+        {
+            if (selectedAssets.Count > 0) return selectedAssets.Select(asset => asset.GlobalId).ToList();
+            if (selected != null) return new List<string> { selected.GlobalId };
+            return new List<string>();
+        }
+
+        private List<int> CurrentSelectedIndices()
+        {
+            var indices = new List<int>();
+            if (assets == null) return indices;
+            if (selectedAssets.Count > 0)
+            {
+                for (int i = 0; i < assets.Count; i++)
+                    if (selectedAssets.Any(asset => ReferenceEquals(asset, assets[i]) || asset.GlobalId == assets[i].GlobalId)) indices.Add(i);
+                return indices;
+            }
+            if (selected != null)
+            {
+                for (int i = 0; i < assets.Count; i++)
+                    if (ReferenceEquals(selected, assets[i]) || selected.GlobalId == assets[i].GlobalId) { indices.Add(i); break; }
+            }
+            return indices;
+        }
+
+        private void ApplyBrowserSelection(IEnumerable<int> indices)
+        {
+            var sorted = NormalizeSelection(indices);
+            UpdateSelectionAnchorAndFocus(sorted);
+            ApplySelectedIndices(sorted);
+        }
+
+        private List<int> NormalizeSelection(IEnumerable<int> indices)
+        {
+            return (indices ?? Enumerable.Empty<int>())
+                .Where(index => index >= 0 && index < assets.Count)
+                .Distinct()
+                .OrderBy(index => index)
+                .ToList();
+        }
+
+        private void UpdateSelectionAnchorAndFocus(List<int> sorted)
+        {
+            if (sorted.Count == 0)
+            {
+                selectionAnchorIndex = -1;
+                selectionFocusIndex = -1;
+                return;
+            }
+            if (sorted.Count == 1)
+            {
+                selectionAnchorIndex = sorted[0];
+                selectionFocusIndex = sorted[0];
+                return;
+            }
+            var previous = CurrentSelectedIndices();
+            bool contiguous = sorted[sorted.Count - 1] - sorted[0] + 1 == sorted.Count;
+            if (!contiguous)
+            {
+                var added = sorted.Where(index => !previous.Contains(index)).ToList();
+                var removed = previous.Where(index => !sorted.Contains(index)).ToList();
+                int focus = added.Count == 1 ? added[0] : removed.Count == 1 ? removed[0] : sorted[0];
+                selectionAnchorIndex = focus;
+                selectionFocusIndex = focus;
+                return;
+            }
+            int low = sorted[0], high = sorted[sorted.Count - 1];
+            if (previous.Count == 0)
+            {
+                selectionAnchorIndex = low;
+                selectionFocusIndex = high;
+                return;
+            }
+            if (previous.Count == 1)
+            {
+                int old = previous[0];
+                if (old >= low && old <= high)
+                {
+                    selectionAnchorIndex = old;
+                    selectionFocusIndex = old == low ? high : low;
+                }
+                else
+                {
+                    selectionAnchorIndex = low;
+                    selectionFocusIndex = high;
+                }
+                return;
+            }
+            int previousLow = previous.Min(), previousHigh = previous.Max();
+            if (selectionAnchorIndex < low || selectionAnchorIndex > high) selectionAnchorIndex = low;
+            if (high > previousHigh) selectionFocusIndex = high;
+            else if (low < previousLow) selectionFocusIndex = low;
+            else if (high < previousHigh) selectionFocusIndex = high;
+            else if (low > previousLow) selectionFocusIndex = low;
+            else if (selectionFocusIndex < low || selectionFocusIndex > high) selectionFocusIndex = high;
+        }
+
+        private void ApplySelectedIndices(List<int> sorted)
+        {
+            selectedAssets.Clear();
+            foreach (int index in sorted) selectedAssets.Add(assets[index]);
+            selected = selectedAssets.Count > 0 ? selectedAssets[0] : null;
+            rememberedSelection = selectedAssets.Select(asset => asset.GlobalId).ToList();
+            BuildDetails();
+        }
+
+        private int keyboardSelectionVersion;
+
+        private void SetBrowserSelection(List<int> range)
+        {
+            suppressSelectionNotifications = true;
+            try
+            {
+                if (range.Count > 0) browser.SetSelection(range);
+                else browser.ClearSelection();
+            }
+            finally
+            {
+                suppressSelectionNotifications = false;
+            }
+            ApplySelectedIndices(range);
+        }
+
+        private void OnBrowserKeyDown(KeyDownEvent evt)
+        {
+            if (browser == null || assets == null || assets.Count == 0) return;
+            bool ctrl = evt.ctrlKey || evt.commandKey;
+            if (ctrl && evt.keyCode == KeyCode.A)
+            {
+                var all = Enumerable.Range(0, assets.Count).ToList();
+                selectionAnchorIndex = 0;
+                selectionFocusIndex = assets.Count - 1;
+                keyboardSelectionVersion++;
+                SetBrowserSelection(all);
+                evt.StopPropagation();
+                evt.StopImmediatePropagation();
+                evt.PreventDefault();
+                return;
+            }
+            if (evt.shiftKey && (evt.keyCode == KeyCode.UpArrow || evt.keyCode == KeyCode.DownArrow))
+            {
+                var current = CurrentSelectedIndices();
+                if (selectionAnchorIndex < 0 || selectionAnchorIndex >= assets.Count)
+                    selectionAnchorIndex = current.Count > 0 ? current[0] : 0;
+                if (selectionFocusIndex < 0 || selectionFocusIndex >= assets.Count)
+                    selectionFocusIndex = current.Count > 0 ? current[current.Count - 1] : selectionAnchorIndex;
+                int anchor = selectionAnchorIndex;
+                int delta = evt.keyCode == KeyCode.DownArrow ? 1 : -1;
+                int newFocus = Math.Max(0, Math.Min(assets.Count - 1, selectionFocusIndex + delta));
+                selectionFocusIndex = newFocus;
+                int low = Math.Min(anchor, newFocus);
+                int high = Math.Max(anchor, newFocus);
+                var range = Enumerable.Range(low, high - low + 1).ToList();
+                int version = ++keyboardSelectionVersion;
+                // ListView's own multiple-selection keyboard handling runs after element callbacks and
+                // would extend from a stale anchor. Update window state immediately, suppress that
+                // intermediate list selection change, then enforce the exact range on the next tick.
+                suppressSelectionNotifications = true;
+                ApplySelectedIndices(range);
+                browser.schedule.Execute(() =>
+                {
+                    if (this == null || browser == null || version != keyboardSelectionVersion) return;
+                    suppressSelectionNotifications = true;
+                    try
+                    {
+                        if (range.Count > 0) browser.SetSelection(range);
+                        else browser.ClearSelection();
+                    }
+                    finally
+                    {
+                        suppressSelectionNotifications = false;
+                    }
+                    browser.ScrollToItem(newFocus);
+                });
+                evt.StopPropagation();
+                evt.StopImmediatePropagation();
+                evt.PreventDefault();
+            }
         }
 
         private static List<CatalogAsset> FilterFetchedAssets(
@@ -323,15 +538,25 @@ namespace Example.AssetExplorer
             return StringComparer.OrdinalIgnoreCase.Compare(left ?? string.Empty, right ?? string.Empty);
         }
 
-        private void RestoreSelection(string globalId)
+        private void RestoreSelection(IEnumerable<string> globalIds)
         {
             if (browser == null) return;
-            int restored = string.IsNullOrEmpty(globalId) ? -1 : assets.FindIndex(a => a.GlobalId == globalId);
-            selected = restored >= 0 ? assets[restored] : null;
+            var wanted = new HashSet<string>(globalIds ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            selectedAssets.Clear();
+            var indices = new List<int>();
+            for (int i = 0; i < assets.Count; i++)
+            {
+                if (!wanted.Contains(assets[i].GlobalId)) continue;
+                indices.Add(i);
+                selectedAssets.Add(assets[i]);
+            }
+            selected = selectedAssets.Count > 0 ? selectedAssets[0] : null;
+            selectionAnchorIndex = indices.Count > 0 ? indices[0] : -1;
+            selectionFocusIndex = indices.Count > 0 ? indices[indices.Count - 1] : -1;
             suppressSelectionNotifications = true;
             try
             {
-                if (restored >= 0) browser.SetSelection(restored);
+                if (indices.Count > 0) browser.SetSelection(indices);
                 else browser.ClearSelection();
             }
             finally
@@ -347,7 +572,21 @@ namespace Example.AssetExplorer
             var cts = new CancellationTokenSource();
             searchCts = cts;
             var ct = cts.Token;
+            var current = CurrentSelectedIds();
+            if (current.Count > 0) rememberedSelection = current;
             selected = null;
+            selectedAssets.Clear();
+            selectionAnchorIndex = -1;
+            selectionFocusIndex = -1;
+            suppressSelectionNotifications = true;
+            try
+            {
+                if (browser != null) browser.ClearSelection();
+            }
+            finally
+            {
+                suppressSelectionNotifications = false;
+            }
             BuildDetails();
             if (statusLabel != null)
                 statusLabel.text = forceRefresh ? "Refreshing catalogs..." : "Searching catalogs...";
@@ -359,7 +598,10 @@ namespace Example.AssetExplorer
                 var found = await service.SearchWithDiagnosticsAsync(queryField.value, filter, 250, ct, forceRefresh);
                 if (ct.IsCancellationRequested || browser == null || curationFilter == null || this == null) return;
                 fetchedAssets = found.Assets.ToList();
-                ApplyCurationFilter();
+                bool searchFailed = found.ProviderErrors.Count > 0 && found.Assets.Count == 0;
+                var restoreIds = new List<string>(rememberedSelection);
+                ApplyCurationFilterAndRestore(restoreIds);
+                if (!searchFailed) rememberedSelection.Clear();
                 if (!ct.IsCancellationRequested && statusLabel != null && this != null)
                     statusLabel.text = $"{assets.Count} visible / {fetchedAssets.Count} fetched (max 250). Powered by Poly Haven. " +
                         (found.ProviderErrors.Count == 0 ? "" :
@@ -380,6 +622,8 @@ namespace Example.AssetExplorer
 
         private void BuildDetails()
         {
+            CancelBatch();
+            SetListControlsEnabled(true);
             detailsCts?.Cancel();
             detailsCts?.Dispose();
             detailsCts = new CancellationTokenSource();
@@ -388,12 +632,18 @@ namespace Example.AssetExplorer
             detailPane.Clear();
             foreach (var texture in previewTextures) if (texture) DestroyImmediate(texture);
             previewTextures.Clear();
-            if (selected == null)
+            if (selectedAssets.Count > 1)
+            {
+                BuildBatchDetails(new List<CatalogAsset>(selectedAssets), ct);
+                return;
+            }
+            var asset = selectedAssets.Count == 1 ? selectedAssets[0] : selected;
+            if (asset == null)
             {
                 detailPane.Add(new Label("Select an asset to preview, import or annotate."));
                 return;
             }
-            var asset = selected;
+            selected = asset;
             detailPane.Add(new Label(asset.Name) { style = { fontSize = 17, unityFontStyleAndWeight = FontStyle.Bold, marginBottom = 5 } });
             detailPane.Add(new Label(asset.Description));
             detailPane.Add(new Label($"ID: {asset.GlobalId}\nType: {asset.AssetType}\nLicense: {asset.LicenseId}"));
@@ -642,6 +892,332 @@ namespace Example.AssetExplorer
             group.Add(feedback);
             PopulateVariants();
             if (variants.Count == 0) _ = LoadVariantsAsync();
+        }
+
+        private void CancelBatch()
+        {
+            var batch = currentBatch;
+            if (batch != null)
+            {
+                if (batchItemHandler != null) batch.ItemChanged -= batchItemHandler;
+                if (batchStateHandler != null) batch.StateChanged -= batchStateHandler;
+            }
+            batchItemHandler = null;
+            batchStateHandler = null;
+            batchRows = null;
+            batchStatusLabel = null;
+            batchSummaryLabel = null;
+            batchImportButton = null;
+            batchCancelButton = null;
+            batchHeaderLabel = null;
+            batchLimitLabel = null;
+            currentBatch = null;
+            var cts = batchCts;
+            batchCts = null;
+            if (cts != null)
+            {
+                cts.Cancel();
+                cts.Dispose();
+            }
+        }
+
+        private Task<IReadOnlyList<AssetVariant>> LoadBatchVariantsAsync(CatalogAsset asset, CancellationToken token)
+        {
+            if (service == null) throw new InvalidOperationException("Catalog service is unavailable.");
+            var provider = service.FindProvider(asset.GlobalId, out var assetId);
+            return provider.GetVariantsAsync(assetId, token);
+        }
+
+        private void BuildBatchDetails(List<CatalogAsset> selection, CancellationToken ct)
+        {
+            var batch = new BatchImport(selection);
+            currentBatch = batch;
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            batchCts = cts;
+            var token = cts.Token;
+            var rows = new Dictionary<BatchImportItem, BatchRowControls>();
+            batchRows = rows;
+            batchHeaderLabel = new Label("Batch import (" + batch.Count + " selected)")
+            {
+                style = { fontSize = 17, unityFontStyleAndWeight = FontStyle.Bold, marginBottom = 5 }
+            };
+            detailPane.Add(batchHeaderLabel);
+            batchLimitLabel = null;
+            if (batch.ExceedsLimit)
+            {
+                batchLimitLabel = new Label(batch.LimitMessage) { name = "batchLimitMessage" };
+                batchLimitLabel.style.whiteSpace = WhiteSpace.Normal;
+                detailPane.Add(batchLimitLabel);
+            }
+            batchSummaryLabel = new Label { name = "batchSummary" };
+            batchSummaryLabel.style.whiteSpace = WhiteSpace.Normal;
+            batchStatusLabel = new Label { name = "batchStatus" };
+            batchStatusLabel.style.whiteSpace = WhiteSpace.Normal;
+            batchImportButton = new Button { name = "batchImportButton", text = "Import 0 assets" };
+            batchCancelButton = new Button { name = "batchCancelButton", text = "Cancel batch" };
+            detailPane.Add(batchSummaryLabel);
+            detailPane.Add(new Label("Destination: " + importDestination + " (unique output)"));
+            detailPane.Add(batchImportButton);
+            detailPane.Add(batchCancelButton);
+            detailPane.Add(batchStatusLabel);
+
+            foreach (var item in batch.Items)
+            {
+                var row = new VisualElement { name = "batchRow", style = { marginTop = 6, marginBottom = 6, paddingBottom = 4 } };
+                row.Add(new Label(item.Asset.Name) { style = { unityFontStyleAndWeight = FontStyle.Bold } });
+                var variant = new DropdownField("Variant") { name = "batchVariant" };
+                variant.style.whiteSpace = WhiteSpace.Normal;
+                var files = new Label { name = "batchFileSet" };
+                files.style.whiteSpace = WhiteSpace.Normal;
+                var reason = new Label { name = "batchReason" };
+                reason.style.whiteSpace = WhiteSpace.Normal;
+                var remove = new Button(() => RemoveBatchItem(batch, item)) { name = "batchRemove", text = "Remove from batch" };
+                variant.RegisterValueChangedCallback(change =>
+                {
+                    if (suppressBatchCallbacks || batch.IsImporting || batch.HasRun || !ReferenceEquals(currentBatch, batch)) return;
+                    if (batch.IndexOf(item) < 0) return;
+                    _ = batch.ChangeVariantAsync(item, variant.index, LoadBatchVariantsAsync, token);
+                });
+                row.Add(variant);
+                row.Add(files);
+                row.Add(reason);
+                row.Add(remove);
+                detailPane.Add(row);
+                rows[item] = new BatchRowControls { Item = item, Root = row, Variant = variant, Files = files, Reason = reason, Remove = remove };
+            }
+
+            batchItemHandler = item =>
+            {
+                if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch)) return;
+                if (rows.TryGetValue(item, out var row)) UpdateBatchRow(row, item, batch);
+                UpdateBatchControls(batch);
+            };
+            batchStateHandler = () =>
+            {
+                if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch)) return;
+                if (batchRows != null)
+                {
+                    foreach (var row in batchRows.Values) UpdateBatchRow(row, row.Item, batch);
+                }
+                SetListControlsEnabled(!batch.IsImporting);
+                UpdateBatchControls(batch);
+            };
+            batch.ItemChanged += batchItemHandler;
+            batch.StateChanged += batchStateHandler;
+            batchImportButton.clicked += () =>
+            {
+                if (!ReferenceEquals(currentBatch, batch) || batch.IsImporting || !batch.CanImport) return;
+                _ = RunBatchImportAsync(batch, token);
+            };
+            batchCancelButton.clicked += () =>
+            {
+                if (!ReferenceEquals(currentBatch, batch) || !batch.IsImporting || batch.IsCompleting) return;
+                cts.Cancel();
+                if (batchStatusLabel != null && ReferenceEquals(currentBatch, batch)) batchStatusLabel.text = "Cancelling batch import...";
+                UpdateBatchControls(batch);
+            };
+            foreach (var item in batch.Items)
+            {
+                if (rows.TryGetValue(item, out var row)) UpdateBatchRow(row, item, batch);
+            }
+            UpdateBatchControls(batch);
+            if (!batch.ExceedsLimit) _ = PrepareBatchAsync(batch, token);
+        }
+
+        private void RemoveBatchItem(BatchImport batch, BatchImportItem item)
+        {
+            if (batch == null || item == null || batch.IsImporting || batch.HasRun || !ReferenceEquals(currentBatch, batch)) return;
+            int position = batch.IndexOf(item);
+            if (position < 0) return;
+            bool wasOversized = batch.ExceedsLimit;
+            batch.RemoveAt(position);
+            var remaining = selectedAssets.Where(asset => !ReferenceEquals(asset, item.Asset) && asset.GlobalId != item.Asset.GlobalId).ToList();
+            selectedAssets.Clear();
+            selectedAssets.AddRange(remaining);
+            selected = selectedAssets.Count > 0 ? selectedAssets[0] : null;
+            SyncBrowserSelectionFromSelectedAssets();
+            if (batch.Count <= 1)
+            {
+                BuildDetails();
+                return;
+            }
+            if (batchRows != null && batchRows.TryGetValue(item, out var row))
+            {
+                row.Root?.RemoveFromHierarchy();
+                batchRows.Remove(item);
+            }
+            if (batchHeaderLabel != null) batchHeaderLabel.text = "Batch import (" + batch.Count + " selected)";
+            if (batchLimitLabel != null)
+            {
+                if (batch.ExceedsLimit) batchLimitLabel.text = batch.LimitMessage;
+                else
+                {
+                    batchLimitLabel.RemoveFromHierarchy();
+                    batchLimitLabel = null;
+                }
+            }
+            if (wasOversized && !batch.ExceedsLimit)
+            {
+                if (batchRows != null)
+                    foreach (var remainingRow in batchRows.Values) UpdateBatchRow(remainingRow, remainingRow.Item, batch);
+                UpdateBatchControls(batch);
+                var token = batchCts != null ? batchCts.Token : CancellationToken.None;
+                _ = PrepareBatchAsync(batch, token);
+                return;
+            }
+            UpdateBatchControls(batch);
+        }
+
+        private void SyncBrowserSelectionFromSelectedAssets()
+        {
+            if (browser == null || assets == null) return;
+            var wanted = new HashSet<string>(selectedAssets.Select(asset => asset.GlobalId), StringComparer.Ordinal);
+            var indices = new List<int>();
+            for (int i = 0; i < assets.Count; i++)
+            {
+                if (wanted.Contains(assets[i].GlobalId)) indices.Add(i);
+            }
+            selectionAnchorIndex = indices.Count > 0 ? indices[0] : -1;
+            selectionFocusIndex = indices.Count > 0 ? indices[indices.Count - 1] : -1;
+            suppressSelectionNotifications = true;
+            try
+            {
+                if (indices.Count > 0) browser.SetSelection(indices);
+                else browser.ClearSelection();
+            }
+            finally
+            {
+                suppressSelectionNotifications = false;
+            }
+        }
+
+        private void SetListControlsEnabled(bool enabled)
+        {
+            if (browser != null) browser.SetEnabled(enabled);
+            if (queryField != null) queryField.SetEnabled(enabled);
+            if (providerFilter != null) providerFilter.SetEnabled(enabled);
+            if (searchButton != null) searchButton.SetEnabled(enabled);
+            if (refreshButton != null) refreshButton.SetEnabled(enabled);
+            if (curationFilter != null) curationFilter.SetEnabled(enabled);
+            if (sortField != null) sortField.SetEnabled(enabled);
+            if (compactViewToggle != null) compactViewToggle.SetEnabled(enabled);
+            if (applySettingsButton != null) applySettingsButton.SetEnabled(enabled);
+        }
+
+        private static string FormatSize(long bytes)
+        {
+            if (bytes < 1024) return bytes + " B";
+            string[] units = { "KB", "MB", "GB" };
+            double value = bytes;
+            int unit = -1;
+            do
+            {
+                value /= 1024;
+                unit++;
+            }
+            while (value >= 1024 && unit < units.Length - 1);
+            string format = value >= 100 ? "0" : value >= 10 ? "0.#" : "0.0";
+            return value.ToString(format, CultureInfo.InvariantCulture) + " " + units[unit];
+        }
+
+        private void UpdateBatchRow(BatchRowControls row, BatchImportItem item, BatchImport batch)
+        {
+            if (row == null || item == null || batch == null) return;
+            suppressBatchCallbacks = true;
+            try
+            {
+                row.Variant.choices = item.Variants.Select(BatchImport.VariantText).ToList();
+                row.Variant.index = item.VariantIndex;
+            }
+            finally
+            {
+                suppressBatchCallbacks = false;
+            }
+            if (batch.ExceedsLimit) row.Files.text = "Not prepared: batch limit exceeded.";
+            else if (item.IsPreparing) row.Files.text = "Resolving selected files...";
+            else if (item.Prepared != null)
+            {
+                string sizeText = item.KnownBytes == 0 && item.SizesUnknown ? "size unknown" : FormatSize(item.KnownBytes);
+                row.Files.text = item.FileCount + (item.FileCount == 1 ? " file; " : " files; ") + sizeText +
+                    (item.SizesUnknown && item.KnownBytes > 0 ? " known; some sizes unknown" : "");
+            }
+            else row.Files.text = "No resolved file set.";
+            if (item.Outcome != BatchImportOutcome.Pending && !string.IsNullOrEmpty(item.Result)) row.Reason.text = item.Result;
+            else if (!string.IsNullOrEmpty(item.Reason)) row.Reason.text = "Cannot import: " + item.Reason;
+            else row.Reason.text = "";
+            row.Variant.SetEnabled(!batch.IsImporting && !batch.HasRun && item.Variants.Count > 0);
+            row.Remove.SetEnabled(!batch.IsImporting && !batch.HasRun);
+        }
+
+        private void UpdateBatchControls(BatchImport batch)
+        {
+            if (batch == null || batchStatusLabel == null || batchSummaryLabel == null || batchImportButton == null || batchCancelButton == null) return;
+            var summary = batch.Summary;
+            int importable = batch.ImportableCount;
+            if (batch.IsImporting)
+                batchSummaryLabel.text = "Importing: " + summary.Imported + " imported, " + summary.Failed + " failed, " + summary.Skipped + " skipped, " + summary.Cancelled + " cancelled so far.";
+            else if (batch.HasRun) batchSummaryLabel.text = "Batch finished: " + summary;
+            else if (batch.ExceedsLimit) batchSummaryLabel.text = "Batch limit exceeded.";
+            else
+            {
+                int blocked = batch.Items.Count(item => item.IsBlocked && !item.IsPreparing);
+                int resolving = batch.Items.Count(item => item.IsPreparing || !item.IsResolved);
+                batchSummaryLabel.text = importable + " ready to import, " + blocked + " blocked" + (resolving > 0 ? ", " + resolving + " resolving" : "") + ".";
+            }
+            int displayCount = batch.ExceedsLimit ? batch.Count : importable;
+            batchImportButton.text = batch.IsImporting ? "Importing..." : batch.HasRun ? "Batch finished" : "Import " + displayCount + " asset" + (displayCount == 1 ? "" : "s");
+            batchImportButton.SetEnabled(batch.CanImport);
+            batchCancelButton.SetEnabled(batch.IsImporting && !batch.IsCompleting && batchCts != null && !batchCts.IsCancellationRequested);
+            if (batchRows != null)
+            {
+                foreach (var row in batchRows.Values)
+                {
+                    if (row == null || row.Item == null) continue;
+                    row.Variant.SetEnabled(!batch.IsImporting && !batch.HasRun && row.Item.Variants.Count > 0);
+                    row.Remove.SetEnabled(!batch.IsImporting && !batch.HasRun);
+                }
+            }
+        }
+
+        private async Task PrepareBatchAsync(BatchImport batch, CancellationToken token)
+        {
+            try
+            {
+                await batch.PrepareAllAsync(LoadBatchVariantsAsync, token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch)) return;
+                if (batchStatusLabel != null) batchStatusLabel.text = "Batch preparation failed: " + ex.Message;
+            }
+        }
+
+        private async Task RunBatchImportAsync(BatchImport batch, CancellationToken token)
+        {
+            try
+            {
+                var summary = await batch.ImportAsync(importDestination, importRecordStore, token, (item, progress) =>
+                {
+                    if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch) || batchStatusLabel == null) return;
+                    batchStatusLabel.text = "Importing " + item.Asset.Name + ": " + (progress.Phase == "Converting"
+                        ? "Converting " + progress.RelativePath + " with Blender..."
+                        : "Staging " + progress.FileIndex + "/" + progress.FileCount + ": " + progress.RelativePath + " (" + FormatSize(progress.BytesTransferred) + ")");
+                });
+                if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch)) return;
+                string text = "Batch finished: " + summary;
+                if (batchStatusLabel != null) batchStatusLabel.text = text;
+                if (statusLabel != null) statusLabel.text = text;
+                UpdateBatchControls(batch);
+            }
+            catch (Exception ex)
+            {
+                if (this == null || detailPane == null || !ReferenceEquals(currentBatch, batch)) return;
+                string text = "Batch failed: " + ex.Message;
+                if (batchStatusLabel != null) batchStatusLabel.text = text;
+                if (statusLabel != null) statusLabel.text = text;
+                UpdateBatchControls(batch);
+            }
         }
 
         private async Task ShowPreviewAsync(CatalogAsset asset, Image view, CancellationToken ct)

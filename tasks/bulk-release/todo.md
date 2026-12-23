@@ -50,15 +50,15 @@ A1 evidence (2026-12-23, logs in `TestResults/bulk-release/a1/`): fmt, clippy an
 ## Lane B: Unity and release
 
 ### B1 Continuous integration
-- [x] A GitHub Actions workflow runs the Server and Admin gates on Windows for pushes and pull requests, with locked dependencies, pinned toolchains and read-only permissions. (`.github/workflows/ci.yml`; actionlint clean and its commands pass in a fresh clone, logs in `TestResults/bulk-release/b1/`; not yet run on GitHub.)
+- [x] A GitHub Actions workflow runs the Server and Admin gates on Windows for pushes and pull requests, with locked dependencies, pinned toolchains and read-only permissions. (`.github/workflows/ci.yml`; actionlint clean and its commands pass in a fresh clone, logs in `TestResults/bulk-release/b1/`.)
 - [x] Unity tests are documented as a local gate, with what is needed to add them to CI. (`Docs/Testing.md`, Continuous integration.)
-- [ ] A real run on GitHub is green (the coordinator pushes; failures come back to this task).
+- [x] A real run on GitHub is green (the coordinator pushes; failures come back to this task). (Run 51270259985 on 2026-12-23: Server and Admin jobs passed, including 8 capture and 56 end-to-end tests.)
 
 ### B2 Paged catalog and batch import (Unity)
-- [ ] `HostedJsonProvider` follows K3, with tests for multiple pages, foreign or looping links, the page limit, a failing page, cancellation, refresh, and unchanged IDs.
-- [ ] Several assets can be selected. The batch view lists each asset's variant, files, size and any block reason before import, up to 50 assets.
-- [ ] Batch import runs one asset at a time through the shared importer, continues past failures, can be cancelled between and during staging, and ends with a result per asset. Provenance and unique output match single import.
-- [ ] Selecting one asset behaves as before. Selection survives search, sort and view changes where the assets are still listed. Unity gates pass.
+- [x] `HostedJsonProvider` follows K3, with tests for multiple pages, foreign or looping links, the page limit, a failing page, cancellation, refresh, and unchanged IDs. (`HostedPaginationTests` 11/11 and `Hosted*` 33/33, `TestResults/bulk-release/b2/hosted-pagination.xml`, `hosted-affected.xml`; red run `red-pagination-failing.xml`.)
+- [x] Several assets can be selected. The batch view lists each asset's variant, files, size and any block reason before import, up to 50 assets. (`BatchImportTests` 8 + `BatchImportWindowTests` 12 = 20/20 in `review-batch.xml`; live Light/Dark/narrow batch-view screenshots inspected in `TestResults/bulk-release/b2/batch-*.png`; broader list/compact and keyboard-only B3 checks remain.)
+- [x] Batch import runs one asset at a time through the shared importer, continues past failures, can be cancelled between and during staging, and ends with a result per asset. Provenance and unique output match single import. (`BatchImport` shared-path tests in `review-batch.xml` 20/20 and full assembly `review-full-editmode.xml` 316/316.)
+- [x] Selecting one asset behaves as before. Selection survives search, sort and view changes where the assets are still listed. Unity gates pass. (`CatalogRefreshTests` 10/10 in `review-catalog.xml`, `review-batch.xml` 20/20; clean full assembly `review-full-editmode.xml` 316/316, 0 failed/skipped; earlier `.meta` race run recorded as `review-full-meta-race.xml`.)
 
 ### B3 Window, Poly Haven and CLI checks
 - [ ] Light and Dark themes, list and compact views, and the batch view have screenshots that were inspected for contrast, clipping and layout.

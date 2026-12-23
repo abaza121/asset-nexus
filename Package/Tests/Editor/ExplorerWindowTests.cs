@@ -151,14 +151,14 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
-        public void ViewModeToggleChangesDensityAndPreservesVirtualizedSingleSelection()
+        public void ViewModeToggleChangesDensityAndPreservesVirtualizedSelection()
         {
             var window = ScriptableObject.CreateInstance<AssetExplorerWindow>();
             var panel = ScriptableObject.CreateInstance<PanelWindow>();
             try
             {
                 panel.Show();
-                var browser = new ListView { selectionType = SelectionType.Single };
+                var browser = new ListView { selectionType = SelectionType.Multiple };
                 panel.rootVisualElement.Add(browser);
                 var selected = Asset("provider", "kept", "Kept", "model");
                 var toggle = new Toggle("Compact cards") { value = false };
@@ -172,7 +172,7 @@ namespace Example.AssetExplorer.Tests
                 Assert.That(Get(window, "compactView"), Is.EqualTo(true));
                 Assert.That(toggle.value, Is.True);
                 Assert.That(browser.fixedItemHeight, Is.EqualTo(30f));
-                Assert.That(browser.selectionType, Is.EqualTo(SelectionType.Single));
+                Assert.That(browser.selectionType, Is.EqualTo(SelectionType.Multiple));
                 Assert.That(Get(window, "selected"), Is.SameAs(selected));
                 Assert.That(browser.selectedIndex, Is.EqualTo(1));
 

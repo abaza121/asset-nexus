@@ -286,6 +286,170 @@ namespace Example.AssetExplorer.Tests
             }
         }
 
+        [Test]
+        public async Task OverlappingSearchKeepsRememberedSelectionUntilSuccess()
+        {
+            var provider = new GatedProvider();
+            var service = new CatalogService();
+            service.Providers.Add(provider);
+            var window = ScriptableObject.CreateInstance<AssetExplorerWindow>();
+            var panel = ScriptableObject.CreateInstance<PanelWindow>();
+            try
+            {
+                CreateSelectionWindow(window, panel, service);
+                var selected = new CatalogAsset { ProviderId = provider.Id, AssetId = "kept", Name = "Kept" };
+                var other = new CatalogAsset { ProviderId = provider.Id, AssetId = "other", Name = "Other" };
+                SetSelectionAssets(window, selected, other);
+                SelectIndex(window, 0);
+                var refreshMethod = typeof(AssetExplorerWindow).GetMethod("RefreshAsync", Fields);
+                var first = (Task)refreshMethod.Invoke(window, new object[] { false });
+                Assert.That(provider.Calls.Count, Is.EqualTo(1));
+                var second = (Task)refreshMethod.Invoke(window, new object[] { false });
+                Assert.That(provider.Calls.Count, Is.EqualTo(2));
+                Assert.That(provider.Calls[0].Token.IsCancellationRequested, Is.True);
+
+                provider.Calls[1].Completion.SetResult(new[]
+                {
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "kept", Name = "Kept" },
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "fresh", Name = "Fresh" }
+                });
+                await second;
+                Assert.That(SelectedAssetIds(window), Is.EqualTo(new[] { provider.Id + ":kept" }));
+
+                provider.Calls[0].Completion.TrySetResult(new[] { new CatalogAsset { ProviderId = provider.Id, AssetId = "kept", Name = "Late" } });
+                await first;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+                panel.Close();
+            }
+        }
+
+        [Test]
+        public async Task FailedSearchKeepsRememberedSelectionForNextSuccess()
+        {
+            var provider = new GatedProvider();
+            var service = new CatalogService();
+            service.Providers.Add(provider);
+            var window = ScriptableObject.CreateInstance<AssetExplorerWindow>();
+            var panel = ScriptableObject.CreateInstance<PanelWindow>();
+            try
+            {
+                CreateSelectionWindow(window, panel, service);
+                SetSelectionAssets(window,
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "kept", Name = "Kept" },
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "other", Name = "Other" });
+                SelectIndex(window, 0);
+                var refreshMethod = typeof(AssetExplorerWindow).GetMethod("RefreshAsync", Fields);
+                var first = (Task)refreshMethod.Invoke(window, new object[] { false });
+                provider.Calls[0].Completion.SetException(new IOException("provider down"));
+                await first;
+                Assert.That(Get(window, "selected"), Is.Null);
+
+                var second = (Task)refreshMethod.Invoke(window, new object[] { false });
+                Assert.That(provider.Calls.Count, Is.EqualTo(2));
+                provider.Calls[1].Completion.SetResult(new[]
+                {
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "kept", Name = "Kept" }
+                });
+                await second;
+                Assert.That(SelectedAssetIds(window), Is.EqualTo(new[] { provider.Id + ":kept" }));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+                panel.Close();
+            }
+        }
+
+        [Test]
+        public async Task UserSelectionDuringSearchWinsOverRememberedSelection()
+        {
+            var provider = new GatedProvider();
+            var service = new CatalogService();
+            service.Providers.Add(provider);
+            var window = ScriptableObject.CreateInstance<AssetExplorerWindow>();
+            var panel = ScriptableObject.CreateInstance<PanelWindow>();
+            try
+            {
+                CreateSelectionWindow(window, panel, service);
+                SetSelectionAssets(window,
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "a", Name = "A" },
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "b", Name = "B" });
+                SelectIndex(window, 0);
+                var refresh = (Task)typeof(AssetExplorerWindow).GetMethod("RefreshAsync", Fields)
+                    .Invoke(window, new object[] { false });
+                SelectIndex(window, 1);
+                Assert.That(SelectedAssetIds(window), Is.EqualTo(new[] { provider.Id + ":b" }));
+
+                provider.Calls[0].Completion.SetResult(new[]
+                {
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "a", Name = "A" },
+                    new CatalogAsset { ProviderId = provider.Id, AssetId = "b", Name = "B" }
+                });
+                await refresh;
+                Assert.That(SelectedAssetIds(window), Is.EqualTo(new[] { provider.Id + ":b" }), "A new user selection during a search must win.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
+                panel.Close();
+            }
+        }
+
+        private static void CreateSelectionWindow(AssetExplorerWindow window, PanelWindow panel, CatalogService service)
+        {
+            panel.Show();
+            var browser = new ListView { selectionType = SelectionType.Multiple };
+            var details = new ScrollView();
+            panel.rootVisualElement.Add(browser);
+            panel.rootVisualElement.Add(details);
+            Set(window, "service", service);
+            Set(window, "detailPane", details);
+            Set(window, "browser", browser);
+            Set(window, "statusLabel", new Label("Ready"));
+            Set(window, "queryField", new TextField { value = "" });
+            Set(window, "providerFilter", new DropdownField("Provider", new List<string> { "All providers" }, 0));
+            Set(window, "curationFilter", new DropdownField("Curation", new List<string> { "All assets", "Favorites" }, 0));
+            Set(window, "sortField", new DropdownField("Sort", new List<string> { "Name", "Type", "Provider" }, 0));
+        }
+
+        private static void SetSelectionAssets(AssetExplorerWindow window, params CatalogAsset[] assets)
+        {
+            var list = new List<CatalogAsset>(assets);
+            Set(window, "assets", list);
+            Set(window, "fetchedAssets", list);
+            var browser = (ListView)Get(window, "browser");
+            browser.itemsSource = list;
+            browser.Rebuild();
+        }
+
+        private static void SelectIndex(AssetExplorerWindow window, params int[] indices)
+        {
+            Set(window, "suppressSelectionNotifications", true);
+            try
+            {
+                var browser = (ListView)Get(window, "browser");
+                if (indices.Length > 0) browser.SetSelection((IEnumerable<int>)indices);
+                else browser.ClearSelection();
+            }
+            finally
+            {
+                Set(window, "suppressSelectionNotifications", false);
+            }
+            typeof(AssetExplorerWindow).GetMethod("ApplyBrowserSelection", Fields)
+                .Invoke(window, new object[] { (IEnumerable<int>)indices });
+        }
+
+        private static List<string> SelectedAssetIds(AssetExplorerWindow window)
+        {
+            var selectedAssets = (List<CatalogAsset>)Get(window, "selectedAssets");
+            if (selectedAssets.Count > 0) return selectedAssets.Select(asset => asset.GlobalId).ToList();
+            var selected = (CatalogAsset)Get(window, "selected");
+            return selected == null ? new List<string>() : new List<string> { selected.GlobalId };
+        }
+
         private static object Get(AssetExplorerWindow window, string field)
             => typeof(AssetExplorerWindow).GetField(field, Fields).GetValue(window);
 

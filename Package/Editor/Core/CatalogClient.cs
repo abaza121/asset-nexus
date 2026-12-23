@@ -35,18 +35,23 @@ namespace Example.AssetExplorer
         public static async Task<string> GetJsonAsync(string url, CancellationToken ct)
         {
             ValidateUrl(url);
-            using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            try
             {
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength > ManifestLimit)
-                    throw new InvalidOperationException("Catalog response too large.");
-                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new MemoryStream())
+                using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
                 {
-                    await CopyLimited(input, output, ManifestLimit, ct).ConfigureAwait(false);
-                    return System.Text.Encoding.UTF8.GetString(output.ToArray());
+                    response.EnsureSuccessStatusCode();
+                    if (response.Content.Headers.ContentLength > ManifestLimit)
+                        throw new InvalidOperationException("Catalog response too large.");
+                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var output = new MemoryStream())
+                    {
+                        await CopyLimited(input, output, ManifestLimit, ct).ConfigureAwait(false);
+                        return System.Text.Encoding.UTF8.GetString(output.ToArray());
+                    }
                 }
             }
+            catch (Exception error) when (ct.IsCancellationRequested && !(error is OperationCanceledException))
+            { throw new OperationCanceledException("Catalog request canceled.", error, ct); }
         }
 
         public static async Task<byte[]> GetThumbnailAsync(string url, CancellationToken ct)

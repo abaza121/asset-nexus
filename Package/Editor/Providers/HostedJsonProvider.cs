@@ -40,6 +40,8 @@ namespace Example.AssetExplorer
             }
         }
 
+        private const int MaxPages = 16;
+
         private async Task<List<CatalogAsset>> LoadAsync(CancellationToken ct)
         {
             int generation;
@@ -48,40 +50,65 @@ namespace Example.AssetExplorer
                 if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
                 generation = cacheGeneration;
             }
-            var json = await CatalogClient.GetJsonAsync(manifestUrl, ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            var root = JObject.Parse(json,
-                new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
-            var entries = root["assets"] as JArray
-                ?? throw new FormatException("Hosted catalog must have an assets array.");
-            DisplayName = (string)root["name"] ?? DisplayName;
+            var manifestUri = new Uri(manifestUrl);
             var items = new List<CatalogAsset>();
-            foreach (JObject entry in entries.OfType<JObject>())
+            var seenAssetIds = new HashSet<string>(StringComparer.Ordinal);
+            var visitedPages = new HashSet<string>(StringComparer.Ordinal);
+            string displayName = null;
+            string pageUrl = manifestUrl;
+            int pageCount = 0;
+            while (true)
             {
-                string assetId = (string)entry["id"];
-                if (string.IsNullOrWhiteSpace(assetId) || assetId.Contains(":")) continue;
-                var asset = new CatalogAsset
+                ct.ThrowIfCancellationRequested();
+                var pageUri = new Uri(pageUrl);
+                if (!visitedPages.Add(PageKey(pageUri)))
+                    throw new InvalidOperationException("Hosted catalog pagination repeated a page link: " + pageUrl);
+                pageCount++;
+                if (pageCount > MaxPages)
+                    throw new InvalidOperationException("Hosted catalog exceeds the " + MaxPages + " page limit.");
+                string json = await CatalogClient.GetJsonAsync(pageUrl, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                var root = JObject.Parse(json,
+                    new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+                var entries = root["assets"] as JArray
+                    ?? throw new FormatException("Hosted catalog must have an assets array.");
+                if (root["name"]?.Type == JTokenType.String) displayName = (string)root["name"];
+                foreach (JObject entry in entries.OfType<JObject>())
                 {
-                    ProviderId = Id,
-                    AssetId = assetId,
-                    Name = (string)entry["name"] ?? assetId,
-                    Description = (string)entry["description"] ?? "",
-                    AssetType = (string)entry["type"] ?? "unknown",
-                    LicenseId = (string)entry["license"] ?? "unknown",
-                    SourceUrl = Resolve((string)entry["sourceUrl"]),
-                    ThumbnailUrl = Resolve((string)entry["thumbnail"]),
-                    Tags = (entry["tags"] as JArray)?.Values<string>().ToList() ?? new List<string>()
-                };
-                if (entry["metadata"] is JObject metadata)
-                    foreach (var prop in metadata.Properties())
-                        asset.Metadata[prop.Name] = prop.Value.ToString();
-                if (entry["downloads"] is JArray downloads)
-                    foreach (JObject download in downloads.OfType<JObject>())
+                    string assetId = (string)entry["id"];
+                    if (string.IsNullOrWhiteSpace(assetId) || assetId.Contains(":")) continue;
+                    if (!seenAssetIds.Add(assetId)) continue;
+                    var asset = new CatalogAsset
                     {
-                        asset.Variants.Add(ParseDownload(download));
-                    }
-                items.Add(asset);
+                        ProviderId = Id,
+                        AssetId = assetId,
+                        Name = (string)entry["name"] ?? assetId,
+                        Description = (string)entry["description"] ?? "",
+                        AssetType = (string)entry["type"] ?? "unknown",
+                        LicenseId = (string)entry["license"] ?? "unknown",
+                        SourceUrl = Resolve((string)entry["sourceUrl"]),
+                        ThumbnailUrl = Resolve((string)entry["thumbnail"]),
+                        Tags = (entry["tags"] as JArray)?.Values<string>().ToList() ?? new List<string>()
+                    };
+                    if (entry["metadata"] is JObject metadata)
+                        foreach (var prop in metadata.Properties())
+                            asset.Metadata[prop.Name] = prop.Value.ToString();
+                    if (entry["downloads"] is JArray downloads)
+                        foreach (JObject download in downloads.OfType<JObject>())
+                        {
+                            asset.Variants.Add(ParseDownload(download));
+                        }
+                    items.Add(asset);
+                }
+                string next = ReadNextLink(root, pageUri, manifestUri);
+                if (next == null) break;
+                if (pageCount >= MaxPages)
+                    throw new InvalidOperationException("Hosted catalog exceeds the " + MaxPages + " page limit.");
+                if (visitedPages.Contains(PageKey(new Uri(next))))
+                    throw new InvalidOperationException("Hosted catalog pagination repeated a page link: " + next);
+                pageUrl = next;
             }
+            if (displayName != null) DisplayName = displayName;
             lock (cacheLock)
             {
                 if (generation == cacheGeneration)
@@ -91,6 +118,28 @@ namespace Example.AssetExplorer
                 }
             }
             return items;
+        }
+
+        private static string PageKey(Uri uri)
+        {
+            return uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.PathAndQuery, UriFormat.UriEscaped);
+        }
+
+        private static string ReadNextLink(JObject root, Uri pageUri, Uri manifestUri)
+        {
+            var token = root["next"];
+            if (token == null || token.Type == JTokenType.Null) return null;
+            if (token.Type != JTokenType.String) throw new FormatException("Hosted catalog next link must be a string.");
+            string raw = (string)token;
+            if (string.IsNullOrWhiteSpace(raw)) throw new FormatException("Hosted catalog next link is empty.");
+            if (!Uri.TryCreate(pageUri, raw, out var resolved)) throw new FormatException("Hosted catalog next link is not a valid URL.");
+            CatalogClient.ValidateUrl(resolved.AbsoluteUri);
+            if (!string.Equals(manifestUri.Scheme, resolved.Scheme, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(manifestUri.Host, resolved.Host, StringComparison.OrdinalIgnoreCase) ||
+                manifestUri.Port != resolved.Port ||
+                !string.Equals(manifestUri.AbsolutePath, resolved.AbsolutePath, StringComparison.Ordinal))
+                throw new InvalidOperationException("Hosted catalog next link must use the manifest URL's scheme, host, port and path.");
+            return resolved.AbsoluteUri;
         }
 
         private AssetVariant ParseDownload(JObject download)
