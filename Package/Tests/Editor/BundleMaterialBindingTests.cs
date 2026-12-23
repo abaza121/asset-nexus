@@ -134,6 +134,86 @@ namespace Example.AssetExplorer.Tests
         }
 
         [Test]
+        public async Task FbxFallbackBindsUniqueBaseColorCompanionAndReplays()
+        {
+            var variant = Fixture("fbx");
+            variant.Dependencies[0].RelativePath = "texture_0_base_color.png";
+            string first;
+            using (var staged = await BundleStager.StageAsync(ImportPlan.Create(variant), Path.Combine(root, "stage-first"), CancellationToken.None))
+            {
+                first = BundleCommitter.Complete(staged, new CatalogAsset { ProviderId = "fixture", AssetId = "model", Name = "Model" }, variant, new ImportRecordStore(records), destination);
+            }
+            Assert.That(File.Exists(records), Is.True);
+            AssertFbxFallbackBinding(first, "texture_0_base_color.png");
+            string second;
+            using (var staged = await BundleStager.StageAsync(ImportPlan.Create(variant), Path.Combine(root, "stage-second"), CancellationToken.None))
+            {
+                second = BundleCommitter.Complete(staged, new CatalogAsset { ProviderId = "fixture", AssetId = "model", Name = "Model" }, variant, new ImportRecordStore(records), destination);
+            }
+            Assert.That(second, Is.Not.EqualTo(first));
+            Assert.That(Path.GetDirectoryName(second).Replace('\\', '/'), Is.Not.EqualTo(Path.GetDirectoryName(first).Replace('\\', '/')));
+            AssertFbxFallbackBinding(second, "texture_0_base_color.png");
+        }
+
+        private static void AssertFbxFallbackBinding(string modelPath, string textureName)
+        {
+            string folder = Path.GetDirectoryName(modelPath).Replace('\\', '/');
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            Assert.That(model, Is.Not.Null);
+            var renderer = model.GetComponentInChildren<Renderer>();
+            Assert.That(renderer, Is.Not.Null);
+            var material = renderer.sharedMaterial;
+            Assert.That(material, Is.Not.Null);
+            Assert.That(material.shader, Is.Not.Null);
+            Assert.That(material.shader.isSupported, Is.True);
+            Assert.That(AssetDatabase.GetAssetPath(material.mainTexture), Is.EqualTo(folder + "/" + textureName));
+            string materialPath = AssetDatabase.GetAssetPath(material);
+            Assert.That(string.IsNullOrEmpty(materialPath) || materialPath == modelPath, Is.True, "Fallback must not bind an external material.");
+            foreach (string property in material.GetTexturePropertyNames())
+            {
+                var texture = material.GetTexture(property);
+                if (texture == null) continue;
+                string path = AssetDatabase.GetAssetPath(texture);
+                Assert.That(string.IsNullOrEmpty(path) || path == folder + "/" + textureName, Is.True, "Fallback must not bind an external texture: " + path);
+            }
+            var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+            Assert.That(importer, Is.Not.Null);
+            Assert.That(importer.materialSearch, Is.EqualTo(ModelImporterMaterialSearch.Local));
+            Assert.That(importer.materialLocation, Is.EqualTo(ModelImporterMaterialLocation.InPrefab));
+            Assert.That(importer.materialImportMode, Is.EqualTo(ModelImporterMaterialImportMode.ImportViaMaterialDescription));
+        }
+
+        [Test]
+        public async Task AmbiguousDiffuseFallbackFailsClosedWithoutPublishingProvenance()
+        {
+            var variant = Fixture("fbx");
+            variant.Dependencies[0].RelativePath = "texture_0_base_color.png";
+            variant.Dependencies.Add(new ImportFile { RelativePath = "texture_1_albedo.png", LocalPath = Path.Combine(root, "diffuse.png") });
+            using (var staged = await BundleStager.StageAsync(ImportPlan.Create(variant), Path.Combine(root, "stage"), CancellationToken.None))
+            {
+                var error = Assert.Throws<InvalidDataException>(() => BundleCommitter.Complete(staged, new CatalogAsset { Name = "Model" }, variant, new ImportRecordStore(records), destination));
+                Assert.That(error.Message, Does.Contain("No supported diffuse material bound to a reviewed bundle texture."));
+            }
+            Assert.That(File.Exists(records), Is.False);
+            Assert.That(Directory.GetDirectories(destination), Has.Length.EqualTo(1), "Only the unrelated competitor folder remains.");
+        }
+
+        [TestCase("texture_0_normal.png")]
+        [TestCase("texture_0_base_color_normal.png")]
+        public async Task NonDiffuseCompanionFailsClosedWithoutPublishingProvenance(string companion)
+        {
+            var variant = Fixture("fbx");
+            variant.Dependencies[0].RelativePath = companion;
+            using (var staged = await BundleStager.StageAsync(ImportPlan.Create(variant), Path.Combine(root, "stage"), CancellationToken.None))
+            {
+                var error = Assert.Throws<InvalidDataException>(() => BundleCommitter.Complete(staged, new CatalogAsset { Name = "Model" }, variant, new ImportRecordStore(records), destination));
+                Assert.That(error.Message, Does.Contain("No supported diffuse material bound to a reviewed bundle texture."));
+            }
+            Assert.That(File.Exists(records), Is.False);
+            Assert.That(Directory.GetDirectories(destination), Has.Length.EqualTo(1), "Only the unrelated competitor folder remains.");
+        }
+
+        [Test]
         public async Task AmbiguousTextureBasenamesFailWithoutPublishingProvenance()
         {
             var variant = Fixture("fbx");

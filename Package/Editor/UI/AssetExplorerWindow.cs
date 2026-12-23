@@ -18,13 +18,23 @@ namespace Example.AssetExplorer
         private CancellationTokenSource searchCts;
         private CancellationTokenSource detailsCts;
         private readonly List<Texture2D> previewTextures = new List<Texture2D>();
+        private const float DetailedItemHeight = 53;
+        private const float CompactItemHeight = 30;
+        private const string CurationScopeLabel = "Fetched results only (max 250)";
+        private const string CurationScopeTooltip = "Filters only the assets fetched by the last search (up to 250). It does not search or filter every asset in the providers.";
+        private const string CompactViewTooltip = "Toggle between detailed list rows and compact cards; virtualization and single selection are preserved.";
+        private static readonly string[] SortChoices = { "Name", "Type", "Provider" };
         private ListView browser;
         private VisualElement detailPane;
         private DropdownField providerFilter;
         private DropdownField curationFilter;
+        private DropdownField sortField;
+        private Toggle compactViewToggle;
         private TextField queryField;
         private Label statusLabel;
         private CatalogAsset selected;
+        private bool compactView;
+        private bool suppressSelectionNotifications;
         private string importDestination = "Assets/ImportedCatalog";
         private ImportRecordStore importRecordStore;
 
@@ -63,11 +73,52 @@ namespace Example.AssetExplorer
             header.Add(queryField);
             providerFilter = new DropdownField { style = { width = 175, marginLeft = 6 } };
             header.Add(providerFilter);
-            curationFilter = new DropdownField { style = { width = 145, marginLeft = 6 } };
-            curationFilter.RegisterValueChangedCallback(_ => ApplyCurationFilter());
-            header.Add(curationFilter);
-            header.Add(new Button(() => { _ = RefreshAsync(); }) { text = "Search" });
+            header.Add(new Button(() => { _ = RefreshAsync(false); }) { text = "Search" });
+            header.Add(new Button(() => { _ = RefreshAsync(true); })
+            {
+                text = "Refresh",
+                name = "refreshCatalog",
+                tooltip = "Bypass provider caches and fetch fresh catalog data"
+            });
             root.Add(header);
+
+            var toolbar = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, paddingLeft = 8, paddingRight = 8, paddingBottom = 4 } };
+            var curationCaption = new Label(CurationScopeLabel)
+            {
+                name = "curationScopeLabel",
+                tooltip = CurationScopeTooltip,
+                style = { marginRight = 4 }
+            };
+            toolbar.Add(curationCaption);
+            curationFilter = new DropdownField
+            {
+                style = { width = 165 },
+                tooltip = CurationScopeTooltip,
+                name = "curationFilter"
+            };
+            curationFilter.RegisterValueChangedCallback(_ => ApplyCurationFilter());
+            toolbar.Add(curationFilter);
+            toolbar.Add(new Label("Sort") { style = { marginLeft = 12, marginRight = 4 } });
+            sortField = new DropdownField
+            {
+                choices = new List<string>(SortChoices),
+                index = 0,
+                style = { width = 100 },
+                name = "sortField",
+                tooltip = "Sort the fetched results before applying curation filtering"
+            };
+            sortField.RegisterValueChangedCallback(_ => ApplyCurationFilter());
+            toolbar.Add(sortField);
+            compactViewToggle = new Toggle("Compact cards")
+            {
+                value = compactView,
+                name = "compactViewToggle",
+                tooltip = CompactViewTooltip,
+                style = { marginLeft = 12 }
+            };
+            compactViewToggle.RegisterValueChangedCallback(change => ApplyViewMode(change.newValue));
+            toolbar.Add(compactViewToggle);
+            root.Add(toolbar);
 
             var settings = new Foldout { text = "Provider settings", value = false };
             settings.style.marginLeft = 8;
@@ -80,14 +131,27 @@ namespace Example.AssetExplorer
             settings.Add(manifests);
             var allowRemote = new Toggle("Enable remote file imports") { value = ExplorerSettings.instance.AllowRemoteImports };
             settings.Add(allowRemote);
+            var blenderPath = new TextField("Blender executable (blank = auto-detect)")
+            {
+                value = ExplorerSettings.instance.BlenderExecutablePath,
+                name = "blenderExecutablePath"
+            };
+            blenderPath.tooltip = "Absolute path to blender.exe. Leave blank to detect an installed Blender 4.2 through 5.x.";
+            settings.Add(blenderPath);
+            var blenderStatus = new Label(BlenderToolchain.Describe(BlenderToolchain.GetStatus())) { name = "blenderStatus" };
+            blenderStatus.style.whiteSpace = WhiteSpace.Normal;
+            settings.Add(blenderStatus);
             settings.Add(new Button(() =>
             {
                 var config = ExplorerSettings.instance;
                 config.LocalFolder = localFolder.value.Trim();
                 config.HostedManifestUrl = manifests.value.Trim();
                 config.AllowRemoteImports = allowRemote.value;
+                config.BlenderExecutablePath = blenderPath.value.Trim();
                 config.Persist();
-                try { service = CatalogService.CreateConfigured(); RebuildProviderDropdown(); _ = RefreshAsync(); }
+                BlenderToolchain.InvalidateStatusCache();
+                blenderStatus.text = BlenderToolchain.Describe(BlenderToolchain.GetStatus());
+                try { service = CatalogService.CreateConfigured(); RebuildProviderDropdown(); _ = RefreshAsync(false); }
                 catch (Exception ex) { EditorUtility.DisplayDialog("Invalid provider settings", ex.Message, "OK"); }
             }) { text = "Apply provider settings" });
             root.Add(settings);
@@ -96,25 +160,14 @@ namespace Example.AssetExplorer
             root.Add(content);
             browser = new ListView
             {
-                fixedItemHeight = 53,
+                fixedItemHeight = compactView ? CompactItemHeight : DetailedItemHeight,
                 selectionType = SelectionType.Single,
                 style = { flexGrow = 1, minWidth = 225 }
             };
-            browser.makeItem = () =>
-            {
-                var row = new VisualElement { style = { paddingLeft = 8, paddingTop = 4 } };
-                row.Add(new Label { name = "name", style = { unityFontStyleAndWeight = FontStyle.Bold } });
-                row.Add(new Label { name = "provider" });
-                return row;
-            };
-            browser.bindItem = (row, i) =>
-            {
-                var item = assets[i];
-                row.Q<Label>("name").text = item.Name;
-                row.Q<Label>("provider").text = item.ProviderId + "  •  " + item.AssetType + "  •  " + item.LicenseId;
-            };
+            ConfigureBrowser();
             browser.selectedIndicesChanged += indices =>
             {
+                if (suppressSelectionNotifications || this == null || browser == null) return;
                 int i = -1;
                 foreach (var index in indices) { i = index; break; }
                 selected = i >= 0 && i < assets.Count ? assets[i] : null;
@@ -129,7 +182,7 @@ namespace Example.AssetExplorer
             RebuildProviderDropdown();
             RebuildCurationFilter();
             BuildDetails();
-            _ = RefreshAsync();
+            _ = RefreshAsync(false);
         }
 
         private void RebuildProviderDropdown()
@@ -148,50 +201,181 @@ namespace Example.AssetExplorer
             curationFilter.SetValueWithoutNotify(choices.Contains(previous) ? previous : "All assets");
         }
 
+        private void ConfigureBrowser()
+        {
+            if (browser == null) return;
+            browser.fixedItemHeight = compactView ? CompactItemHeight : DetailedItemHeight;
+            browser.makeItem = () =>
+            {
+                var row = new VisualElement
+                {
+                    style =
+                    {
+                        paddingLeft = 8,
+                        paddingTop = compactView ? 2 : 4,
+                        paddingRight = compactView ? 8 : 0,
+                        flexDirection = compactView ? FlexDirection.Row : FlexDirection.Column,
+                        alignItems = compactView ? Align.Center : Align.Stretch
+                    }
+                };
+                row.Add(new Label { name = "name", style = { unityFontStyleAndWeight = FontStyle.Bold } });
+                var provider = new Label { name = "provider" };
+                if (compactView)
+                {
+                    provider.style.marginLeft = 8;
+                    provider.style.flexGrow = 1;
+                    provider.style.flexShrink = 1;
+                    provider.style.unityTextAlign = TextAnchor.MiddleLeft;
+                    provider.style.overflow = Overflow.Hidden;
+                    provider.style.textOverflow = TextOverflow.Ellipsis;
+                }
+                row.Add(provider);
+                return row;
+            };
+            browser.bindItem = (row, i) =>
+            {
+                if (this == null || row == null || i < 0 || i >= assets.Count) return;
+                var item = assets[i];
+                var name = row.Q<Label>("name");
+                var provider = row.Q<Label>("provider");
+                if (name != null) name.text = item.Name;
+                if (provider != null)
+                    provider.text = item.ProviderId + "  •  " + item.AssetType + "  •  " + item.LicenseId;
+            };
+        }
+
+        private void ApplyViewMode(bool compact)
+        {
+            compactView = compact;
+            if (compactViewToggle != null && compactViewToggle.value != compact)
+                compactViewToggle.SetValueWithoutNotify(compact);
+            ConfigureBrowser();
+            RestoreSelection(selected?.GlobalId);
+        }
+
         private void ApplyCurationFilter()
         {
-            if (browser == null || curationFilter == null) return;
-            string choice = curationFilter.value;
-            if (choice == "Favorites")
-                assets = fetchedAssets.Where(a => AnnotationStore.Current.Get(a.GlobalId).Favorite).ToList();
-            else if (!string.IsNullOrEmpty(choice) && choice.StartsWith("Collection: ", StringComparison.Ordinal))
-            {
-                var name = choice.Substring("Collection: ".Length);
-                var collection = AnnotationStore.Current.Collections.FirstOrDefault(c => c.Name == name);
-                assets = collection == null ? new List<CatalogAsset>() :
-                    fetchedAssets.Where(a => collection.AssetIds.Contains(a.GlobalId)).ToList();
-            }
-            else assets = fetchedAssets.ToList();
+            if (browser == null || curationFilter == null || this == null) return;
+            var store = AnnotationStore.Current;
+            var filtered = FilterFetchedAssets(
+                fetchedAssets,
+                curationFilter.value,
+                id => store.Get(id).Favorite,
+                name => store.Collections.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)));
+            int sortMode = sortField == null ? 0 : Math.Max(0, sortField.index);
+            assets = SortAssets(filtered, sortMode);
             browser.itemsSource = assets;
             browser.Rebuild();
-            selected = null;
+            RestoreSelection(selected?.GlobalId);
+        }
+
+        private static List<CatalogAsset> FilterFetchedAssets(
+            IEnumerable<CatalogAsset> fetched,
+            string choice,
+            Func<string, bool> isFavorite,
+            Func<string, AssetCollection> findCollection)
+        {
+            var source = fetched ?? Enumerable.Empty<CatalogAsset>();
+            if (string.IsNullOrEmpty(choice) || choice == "All assets")
+            {
+                return source.ToList();
+            }
+            if (choice == "Favorites")
+            {
+                return source.Where(a => isFavorite != null && isFavorite(a.GlobalId)).ToList();
+            }
+            if (choice.StartsWith("Collection: ", StringComparison.Ordinal))
+            {
+                var collection = findCollection?.Invoke(choice.Substring("Collection: ".Length));
+                return collection == null ? new List<CatalogAsset>() :
+                    source.Where(a => collection.AssetIds.Contains(a.GlobalId)).ToList();
+            }
+            return source.ToList();
+        }
+
+        private static List<CatalogAsset> SortAssets(IEnumerable<CatalogAsset> source, int sortMode)
+        {
+            if (source == null) return new List<CatalogAsset>();
+            return source
+                .Select((asset, index) => new { asset, index })
+                .OrderBy(entry => entry.asset, Comparer<CatalogAsset>.Create((left, right) => CompareAssets(left, right, sortMode)))
+                .ThenBy(entry => entry.index)
+                .Select(entry => entry.asset)
+                .ToList();
+        }
+
+        private static int CompareAssets(CatalogAsset left, CatalogAsset right, int sortMode)
+        {
+            if (ReferenceEquals(left, right)) return 0;
+            if (left == null) return -1;
+            if (right == null) return 1;
+            int primary = sortMode == 1 ? CompareText(left.AssetType, right.AssetType)
+                : sortMode == 2 ? CompareText(left.ProviderId, right.ProviderId)
+                : CompareText(left.Name, right.Name);
+            if (primary != 0) return primary;
+            int byName = sortMode == 0 ? 0 : CompareText(left.Name, right.Name);
+            if (byName != 0) return byName;
+            return CompareText(left.GlobalId, right.GlobalId);
+        }
+
+        private static int CompareText(string left, string right)
+        {
+            return StringComparer.OrdinalIgnoreCase.Compare(left ?? string.Empty, right ?? string.Empty);
+        }
+
+        private void RestoreSelection(string globalId)
+        {
+            if (browser == null) return;
+            int restored = string.IsNullOrEmpty(globalId) ? -1 : assets.FindIndex(a => a.GlobalId == globalId);
+            selected = restored >= 0 ? assets[restored] : null;
+            suppressSelectionNotifications = true;
+            try
+            {
+                if (restored >= 0) browser.SetSelection(restored);
+                else browser.ClearSelection();
+            }
+            finally
+            {
+                suppressSelectionNotifications = false;
+            }
             BuildDetails();
         }
 
-        private async System.Threading.Tasks.Task RefreshAsync()
+        private async System.Threading.Tasks.Task RefreshAsync(bool forceRefresh = false)
         {
             searchCts?.Cancel();
-            searchCts?.Dispose();
-            searchCts = new CancellationTokenSource();
-            var ct = searchCts.Token;
+            var cts = new CancellationTokenSource();
+            searchCts = cts;
+            var ct = cts.Token;
             selected = null;
             BuildDetails();
-            statusLabel.text = "Searching catalogs...";
+            if (statusLabel != null)
+                statusLabel.text = forceRefresh ? "Refreshing catalogs..." : "Searching catalogs...";
             try
             {
                 string filter = "";
                 if (providerFilter.index > 0 && providerFilter.index - 1 < service.Providers.Count)
                     filter = service.Providers[providerFilter.index - 1].Id;
-                var found = await service.SearchWithDiagnosticsAsync(queryField.value, filter, 250, ct);
-                if (ct.IsCancellationRequested || browser == null) return;
+                var found = await service.SearchWithDiagnosticsAsync(queryField.value, filter, 250, ct, forceRefresh);
+                if (ct.IsCancellationRequested || browser == null || curationFilter == null || this == null) return;
                 fetchedAssets = found.Assets.ToList();
                 ApplyCurationFilter();
-                statusLabel.text = $"{assets.Count} visible / {fetchedAssets.Count} fetched (max 250). Powered by Poly Haven. " +
-                    (found.ProviderErrors.Count == 0 ? "" :
-                     "Provider errors: " + string.Join("; ", found.ProviderErrors.Select(x => x.Key + ": " + x.Value)));
+                if (!ct.IsCancellationRequested && statusLabel != null && this != null)
+                    statusLabel.text = $"{assets.Count} visible / {fetchedAssets.Count} fetched (max 250). Powered by Poly Haven. " +
+                        (found.ProviderErrors.Count == 0 ? "" :
+                         "Provider errors: " + string.Join("; ", found.ProviderErrors.Select(x => x.Key + ": " + x.Value)));
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!ct.IsCancellationRequested) statusLabel.text = "Search failed: " + ex.Message; }
+            catch (Exception ex)
+            {
+                if (!ct.IsCancellationRequested && statusLabel != null && this != null)
+                    statusLabel.text = "Search failed: " + ex.Message;
+            }
+            finally
+            {
+                if (ReferenceEquals(searchCts, cts)) searchCts = null;
+                cts.Dispose();
+            }
         }
 
         private void BuildDetails()
@@ -200,7 +384,7 @@ namespace Example.AssetExplorer
             detailsCts?.Dispose();
             detailsCts = new CancellationTokenSource();
             var ct = detailsCts.Token;
-            if (detailPane == null) return;
+            if (this == null || detailPane == null) return;
             detailPane.Clear();
             foreach (var texture in previewTextures) if (texture) DestroyImmediate(texture);
             previewTextures.Clear();
@@ -338,7 +522,7 @@ namespace Example.AssetExplorer
                 try
                 {
                     var result = await AssetImportService.PrepareAsync(asset, chosen, token);
-                    if (token.IsCancellationRequested || ct.IsCancellationRequested || version != preparationVersion || this == null) return;
+                    if (token.IsCancellationRequested || ct.IsCancellationRequested || version != preparationVersion || this == null || detailPane == null) return;
                     prepared = result;
                     long knownBytes = result.Plan.Files.Sum(f => f.SizeBytes ?? 0);
                     bool unknown = result.Plan.Files.Any(f => !f.SizeBytes.HasValue);
@@ -383,6 +567,7 @@ namespace Example.AssetExplorer
                     var provider = service.FindProvider(asset.GlobalId, out var assetId);
                     var loaded = await provider.GetVariantsAsync(assetId, ct);
                     ct.ThrowIfCancellationRequested();
+                    if (this == null || detailPane == null) return;
                     variants = loaded.ToList();
                     PopulateVariants();
                 }
@@ -417,7 +602,7 @@ namespace Example.AssetExplorer
                     var progress = new Progress<BundleStageProgress>(value =>
                     {
                         if (this == null || ct.IsCancellationRequested || importToken.IsCancellationRequested || !ReferenceEquals(importCts, jobCts)) return;
-                        feedback.text = "Staging " + value.FileIndex + "/" + value.FileCount + ": " + value.RelativePath + " (" + value.BytesTransferred + " bytes)";
+                        feedback.text = value.Phase == "Converting" ? "Converting " + value.RelativePath + " with Blender..." : "Staging " + value.FileIndex + "/" + value.FileCount + ": " + value.RelativePath + " (" + value.BytesTransferred + " bytes)";
                     });
                     staged = await AssetImportService.StagePreparedAsync(job, importToken, progress);
                     importToken.ThrowIfCancellationRequested();
@@ -437,11 +622,11 @@ namespace Example.AssetExplorer
                     jobCts.Dispose();
                     if (ReferenceEquals(importCts, jobCts)) importCts = null;
                 }
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested || this == null || detailPane == null) return;
                 UpdateControls();
                 if (restoreFocus && import.focusController?.focusedElement == null) import.Focus();
                 feedback.text = result;
-                statusLabel.text = result;
+                if (statusLabel != null) statusLabel.text = result;
             }
 
             choices.RegisterValueChangedCallback(change => { if (!populating) _ = PrepareChosenAsync(); });
@@ -480,8 +665,16 @@ namespace Example.AssetExplorer
                     try
                     {
                         var tex = new Texture2D(2, 2);
-                        tex.LoadImage(File.ReadAllBytes(fullPath));
-                        if (ct.IsCancellationRequested) { DestroyImmediate(tex); return; }
+                        try
+                        {
+                            tex.LoadImage(File.ReadAllBytes(fullPath));
+                        }
+                        catch
+                        {
+                            DestroyImmediate(tex);
+                            throw;
+                        }
+                        if (ct.IsCancellationRequested || this == null || view == null) { DestroyImmediate(tex); return; }
                         previewTextures.Add(tex);
                         view.image = tex;
                     }
@@ -493,14 +686,15 @@ namespace Example.AssetExplorer
             try
             {
                 var bytes = await CatalogClient.GetThumbnailAsync(asset.ThumbnailUrl, ct);
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested || this == null || view == null) return;
                 var tex = new Texture2D(2, 2);
                 if (!tex.LoadImage(bytes)) { DestroyImmediate(tex); return; }
+                if (ct.IsCancellationRequested || this == null || view == null) { DestroyImmediate(tex); return; }
                 previewTextures.Add(tex);
                 view.image = tex;
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!ct.IsCancellationRequested) Debug.LogWarning("Asset Explorer preview: " + ex.Message); }
+            catch (Exception ex) { if (!ct.IsCancellationRequested && this != null) Debug.LogWarning("Asset Explorer preview: " + ex.Message); }
         }
     }
 }

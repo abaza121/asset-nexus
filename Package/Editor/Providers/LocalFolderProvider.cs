@@ -12,7 +12,7 @@ namespace Example.AssetExplorer
     public sealed class LocalFolderProvider : IAssetCatalogProvider
     {
         private static readonly HashSet<string> Extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { ".fbx", ".obj", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg", ".prefab", ".mat" };
+        { ".fbx", ".obj", ".blend", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg", ".prefab", ".mat" };
         private readonly string folder;
         public string Id => "local";
         public string DisplayName => "Local Folder";

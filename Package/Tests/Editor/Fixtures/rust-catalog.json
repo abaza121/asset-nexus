@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "name": "Asset Nexus local library",
+  "catalogId": "e25cc732-addb-42f7-9cf2-dcb237c8a30e",
+  "assets": [
+    {
+      "description": "Reviewed fixture metadata.",
+      "downloads": [
+        {
+          "format": "png",
+          "id": "original",
+          "sizeBytes": 2430,
+          "url": "files/2f3fb6ba-1774-4b3e-9c96-b699ce93f813.png"
+        }
+      ],
+      "id": "2f3fb6ba-1774-4b3e-9c96-b699ce93f813",
+      "license": "unknown",
+      "name": "picture.png",
+      "tags": [
+        "reviewed",
+        "fixture"
+      ],
+      "thumbnail": "files/2f3fb6ba-1774-4b3e-9c96-b699ce93f813.png",
+      "type": "image"
+    },
+    {
+      "description": "",
+      "downloads": [
+        {
+          "dependencies": [
+            "unverified-companions"
+          ],
+          "format": "fbx",
+          "id": "original",
+          "sizeBytes": 18028,
+          "url": "files/50ceeac0-6e96-4da8-b70d-d4b10fd329e3.fbx"
+        }
+      ],
+      "id": "50ceeac0-6e96-4da8-b70d-d4b10fd329e3",
+      "license": "unknown",
+      "name": "triangle.fbx",
+      "tags": [],
+      "type": "model"
+    },
+    {
+      "description": "",
+      "downloads": [
+        {
+          "dependencies": [
+            "unverified-companions"
+          ],
+          "format": "obj",
+          "id": "original",
+          "sizeBytes": 19,
+          "url": "files/8b9c0d1e-2f3a-4b5c-8d6e-7f8a9b0c1d2e.obj"
+        }
+      ],
+      "id": "8b9c0d1e-2f3a-4b5c-8d6e-7f8a9b0c1d2e",
+      "license": "unknown",
+      "name": "broken.obj",
+      "tags": [],
+      "type": "model"
+    },
+    {
+      "description": "",
+      "downloads": [
+        {
+          "format": "obj",
+          "id": "original",
+          "sizeBytes": 245,
+          "url": "files/cd6c46c1-6f76-4190-a7a5-3945f967a986.obj"
+        }
+      ],
+      "id": "cd6c46c1-6f76-4190-a7a5-3945f967a986",
+      "license": "unknown",
+      "name": "crate.obj",
+      "tags": [],
+      "type": "model"
+    },
+    {
+      "description": "",
+      "downloads": [
+        {
+          "dependencies": [
+            {
+              "path": "materials/crate.mtl",
+              "sizeBytes": 63,
+              "url": "files/6f1d3a9b-2c4e-4b7a-9d8f-0a1b2c3d4e5f/companions/materials/crate.mtl"
+            },
+            {
+              "path": "textures/base_color.png",
+              "sizeBytes": 74,
+              "url": "files/6f1d3a9b-2c4e-4b7a-9d8f-0a1b2c3d4e5f/companions/textures/base_color.png"
+            }
+          ],
+          "format": "obj",
+          "id": "original",
+          "sizeBytes": 360,
+          "url": "files/6f1d3a9b-2c4e-4b7a-9d8f-0a1b2c3d4e5f.obj"
+        }
+      ],
+      "id": "6f1d3a9b-2c4e-4b7a-9d8f-0a1b2c3d4e5f",
+      "license": "unknown",
+      "name": "textured_crate.obj",
+      "tags": [],
+      "type": "model"
+    }
+  ]
+}

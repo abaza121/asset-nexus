@@ -15,8 +15,9 @@ namespace Example.AssetExplorer
         public int FileIndex { get; }
         public int FileCount { get; }
         public long BytesTransferred { get; }
-        internal BundleStageProgress(string path, int index, int count, long bytes)
-        { RelativePath = path; FileIndex = index; FileCount = count; BytesTransferred = bytes; }
+        public string Phase { get; }
+        internal BundleStageProgress(string path, int index, int count, long bytes, string phase = "Staging")
+        { RelativePath = path; FileIndex = index; FileCount = count; BytesTransferred = bytes; Phase = phase; }
     }
 
     public sealed class StagedBundleFile

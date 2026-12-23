@@ -42,8 +42,8 @@ namespace Example.AssetExplorer
             if (variant.Dependencies != null) input.AddRange(variant.Dependencies);
             bool bundle = input.Count > 1;
             string primaryExtension = Path.GetExtension(primary.RelativePath ?? "");
-            if (bundle && !string.Equals(primaryExtension, ".obj", StringComparison.OrdinalIgnoreCase) && !string.Equals(primaryExtension, ".fbx", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Only OBJ and FBX models can have companions.");
+            if (bundle && !string.Equals(primaryExtension, ".obj", StringComparison.OrdinalIgnoreCase) && !string.Equals(primaryExtension, ".fbx", StringComparison.OrdinalIgnoreCase) && !string.Equals(primaryExtension, ".blend", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Only OBJ, FBX and BLEND models can have companions.");
             var output = new List<PlannedFile>();
             long declared = 0;
             foreach (var file in input)
@@ -68,7 +68,7 @@ namespace Example.AssetExplorer
                 string ext = Path.GetExtension(file.RelativePath).ToLowerInvariant();
                 if (output.Count == 0)
                 {
-                    if (Array.IndexOf(new[] { ".obj", ".fbx", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg" }, ext) < 0) throw new ArgumentException("Unsupported primary file.");
+                    if (Array.IndexOf(new[] { ".obj", ".fbx", ".blend", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg" }, ext) < 0) throw new ArgumentException("Unsupported primary file.");
                 }
                 else if ((ext != ".mtl" || !string.Equals(Path.GetExtension(primary.RelativePath), ".obj", StringComparison.OrdinalIgnoreCase)) && Array.IndexOf(new[] { ".png", ".jpg", ".jpeg", ".tga" }, ext) < 0) throw new ArgumentException("Unsupported companion file.");
                 if (bundle && file.SizeBytes.HasValue)

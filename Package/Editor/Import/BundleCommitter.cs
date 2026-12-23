@@ -18,7 +18,7 @@ namespace Example.AssetExplorer
     // Main-thread, uncancelable publication critical section for prepared imports.
     internal static class BundleCommitter
     {
-        internal static string Complete(StagedBundle staged, CatalogAsset asset, AssetVariant variant, ImportRecordStore store, string destination, BundleCommitHooks hooks = null, bool standalone = false)
+        internal static string Complete(StagedBundle staged, CatalogAsset asset, AssetVariant variant, ImportRecordStore store, string destination, BundleCommitHooks hooks = null, bool standalone = false, BlendConversionMetadata conversion = null)
         {
             if (staged == null || asset == null || variant == null || store == null) throw new ArgumentNullException("Import arguments");
             ValidateDestination(destination);
@@ -56,7 +56,24 @@ namespace Example.AssetExplorer
                     receipt.Copy(file, target);
                 }
                 receipt.VerifyNoUnownedMetadata();
-                using (var scope = new BundleModelImportScope(paths.Values))
+                var assetPathsByRelative = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var stagedFile in staged.Files)
+                    assetPathsByRelative[stagedFile.Source.RelativePath.Replace('\\', '/')] = paths[stagedFile];
+                var textureSettings = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (conversion != null)
+                {
+                    foreach (var conversionMaterial in conversion.Materials)
+                    {
+                        foreach (var pair in conversionMaterial.Maps)
+                        {
+                            if (!assetPathsByRelative.TryGetValue(pair.Value.Replace('\\', '/'), out string mapPath))
+                                throw new InvalidDataException("Converted material map is outside the reviewed bundle: " + pair.Value);
+                            if (pair.Key == "normal") textureSettings[mapPath] = "normalMap";
+                            else if (pair.Key == "metallicSmoothness" || pair.Key == "occlusion") textureSettings[mapPath] = "linear";
+                        }
+                    }
+                }
+                using (var scope = new BundleModelImportScope(paths.Values, textureSettings.Count > 0 ? textureSettings : null))
                 {
                     foreach (var file in order)
                     {
@@ -68,18 +85,51 @@ namespace Example.AssetExplorer
                     }
                 }
                 string primary = paths[staged.Files[0]];
-                BundleMaterialBinder.Validate(primary, paths.Values);
+                BundleMaterialBinder.Validate(primary, paths.Values, conversion, assetPathsByRelative);
                 var recordFiles = staged.Files.Select(f => new ImportFileRecord
                 {
                     RelativePath = f.Source.RelativePath, AssetPath = paths[f], Source = string.IsNullOrWhiteSpace(f.Source.DownloadUrl) ? f.Source.LocalPath : f.Source.DownloadUrl,
                     SizeBytes = f.SizeBytes, Sha256 = f.Sha256, Md5 = f.Source.Md5
                 }).ToArray();
+                ImportConversionRecord conversionRecord = null;
+                if (conversion != null)
+                {
+                    var outputRecords = new List<ImportConversionOutputRecord>();
+                    foreach (var output in conversion.Outputs)
+                    {
+                        var outputFile = staged.Files.FirstOrDefault(f => string.Equals(f.Source.RelativePath, output.RelativePath, StringComparison.OrdinalIgnoreCase));
+                        if (outputFile == null) throw new InvalidDataException("Conversion output is not staged for publication: " + output.RelativePath);
+                        outputRecords.Add(new ImportConversionOutputRecord
+                        {
+                            RelativePath = output.RelativePath, AssetPath = paths[outputFile], Kind = output.Kind, SizeBytes = output.SizeBytes, Sha256 = output.Sha256
+                        });
+                    }
+                    conversionRecord = new ImportConversionRecord
+                    {
+                        SourceFormat = "blend",
+                        SourceRelativePath = conversion.SourceRelativePath,
+                        SourceSha256 = conversion.SourceSha256,
+                        SourceSizeBytes = conversion.SourceSizeBytes,
+                        SourceMd5 = variant.Md5 ?? "",
+                        BlenderVersion = conversion.BlenderVersion,
+                        ExporterProfile = conversion.Profile,
+                        ExporterVersion = conversion.ExporterVersion,
+                        ExporterScript = conversion.Exporter,
+                        ExporterScriptSha256 = conversion.ScriptSha256,
+                        Outputs = outputRecords.ToArray(),
+                        Materials = conversion.Materials.Select(material => new ImportConversionMaterialRecord
+                        {
+                            Name = material.Name,
+                            Maps = material.Maps.ToDictionary(pair => pair.Key, pair => pair.Value)
+                        }).ToArray()
+                    };
+                }
                 receipt.VerifyUnchanged();
                 store.Append(new ImportRecord
                 {
                     GlobalId = asset.GlobalId, VariantId = variant.Id, AssetPath = primary,
                     SourceUrl = recordFiles[0].Source, License = asset.LicenseId, Sha256 = staged.Files[0].Sha256,
-                    ImportedUtc = DateTime.UtcNow.ToString("o"), JobId = job, Files = recordFiles
+                    ImportedUtc = DateTime.UtcNow.ToString("o"), JobId = job, Files = recordFiles, Conversion = conversionRecord
                 });
                 return primary;
             }

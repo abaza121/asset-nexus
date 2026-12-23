@@ -10,11 +10,13 @@ using Newtonsoft.Json.Linq;
 namespace Example.AssetExplorer
 {
     // One manifest URL = one provider. Supports multiple independent hosted catalogs.
-    public sealed class HostedJsonProvider : IAssetCatalogProvider
+    public sealed class HostedJsonProvider : IAssetCatalogProvider, ICacheInvalidatingProvider
     {
         private readonly string manifestUrl;
+        private readonly object cacheLock = new object();
         private List<CatalogAsset> cached;
         private DateTime nextFetchUtc;
+        private int cacheGeneration;
         public string Id { get; }
         public string DisplayName { get; private set; }
 
@@ -28,10 +30,27 @@ namespace Example.AssetExplorer
             DisplayName = "Hosted: " + new Uri(manifestUrl).Host;
         }
 
+        public void InvalidateCache()
+        {
+            lock (cacheLock)
+            {
+                cached = null;
+                nextFetchUtc = default(DateTime);
+                cacheGeneration++;
+            }
+        }
+
         private async Task<List<CatalogAsset>> LoadAsync(CancellationToken ct)
         {
-            if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
-            var root = JObject.Parse(await CatalogClient.GetJsonAsync(manifestUrl, ct).ConfigureAwait(false),
+            int generation;
+            lock (cacheLock)
+            {
+                if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
+                generation = cacheGeneration;
+            }
+            var json = await CatalogClient.GetJsonAsync(manifestUrl, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var root = JObject.Parse(json,
                 new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             var entries = root["assets"] as JArray
                 ?? throw new FormatException("Hosted catalog must have an assets array.");
@@ -63,8 +82,14 @@ namespace Example.AssetExplorer
                     }
                 items.Add(asset);
             }
-            cached = items;
-            nextFetchUtc = DateTime.UtcNow.AddMinutes(5);
+            lock (cacheLock)
+            {
+                if (generation == cacheGeneration)
+                {
+                    cached = items;
+                    nextFetchUtc = DateTime.UtcNow.AddMinutes(5);
+                }
+            }
             return items;
         }
 

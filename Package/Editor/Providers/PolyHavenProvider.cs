@@ -7,12 +7,25 @@ using Newtonsoft.Json.Linq;
 
 namespace Example.AssetExplorer
 {
-    public sealed class PolyHavenProvider : IAssetCatalogProvider
+    public sealed class PolyHavenProvider : IAssetCatalogProvider, ICacheInvalidatingProvider
     {
+        private readonly string assetsUrl;
+        private readonly object cacheLock = new object();
         private List<CatalogAsset> cached;
         private DateTime nextFetchUtc;
+        private int cacheGeneration;
         public string Id => "polyhaven";
         public string DisplayName => "Poly Haven (CC0)";
+
+        public PolyHavenProvider() : this("https://api.polyhaven.com/assets")
+        {
+        }
+
+        internal PolyHavenProvider(string assetsUrl)
+        {
+            CatalogClient.ValidateUrl(assetsUrl);
+            this.assetsUrl = assetsUrl;
+        }
 
         private static CatalogAsset Parse(string id, JObject item)
         {
@@ -34,14 +47,38 @@ namespace Example.AssetExplorer
             return asset;
         }
 
+        public void InvalidateCache()
+        {
+            lock (cacheLock)
+            {
+                cached = null;
+                nextFetchUtc = default(DateTime);
+                cacheGeneration++;
+            }
+        }
+
         private async Task<List<CatalogAsset>> LoadAsync(CancellationToken ct)
         {
-            if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
-            var data = JObject.Parse(await CatalogClient.GetJsonAsync("https://api.polyhaven.com/assets", ct).ConfigureAwait(false));
-            cached = data.Properties().Where(p => p.Value is JObject)
+            int generation;
+            lock (cacheLock)
+            {
+                if (cached != null && DateTime.UtcNow < nextFetchUtc) return cached;
+                generation = cacheGeneration;
+            }
+            var json = await CatalogClient.GetJsonAsync(assetsUrl, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var data = JObject.Parse(json);
+            var items = data.Properties().Where(p => p.Value is JObject)
                 .Select(p => Parse(p.Name, (JObject)p.Value)).ToList();
-            nextFetchUtc = DateTime.UtcNow.AddMinutes(20);
-            return cached;
+            lock (cacheLock)
+            {
+                if (generation == cacheGeneration)
+                {
+                    cached = items;
+                    nextFetchUtc = DateTime.UtcNow.AddMinutes(20);
+                }
+            }
+            return items;
         }
 
         public async Task<IReadOnlyList<CatalogAsset>> SearchAsync(AssetSearchQuery query, CancellationToken ct)

@@ -1,7 +1,7 @@
 {
   "testables": ["com.example.asset-explorer"],
   "dependencies": {
-    "com.example.asset-explorer": "file:C:/Unity Projects/asset-nexus/Package",
+    "com.example.asset-explorer": "file:../../Package",
     "com.unity.ai.navigation": "2.0.14",
     "com.unity.collab-proxy": "2.13.6",
     "com.unity.ide.rider": "3.0.38",

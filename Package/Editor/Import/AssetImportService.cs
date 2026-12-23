@@ -18,6 +18,7 @@ namespace Example.AssetExplorer
         public string Sha256;
         public bool IsTemporary;
         internal StagedBundle Bundle;
+        internal BlendConversionMetadata Conversion;
 
         public void Dispose()
         {
@@ -37,6 +38,39 @@ namespace Example.AssetExplorer
         public string ImportedUtc;
         public string JobId;
         public ImportFileRecord[] Files;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public ImportConversionRecord Conversion;
+    }
+
+    public sealed class ImportConversionRecord
+    {
+        public string SourceFormat;
+        public string SourceRelativePath;
+        public string SourceSha256;
+        public long SourceSizeBytes;
+        public string SourceMd5;
+        public string BlenderVersion;
+        public string ExporterProfile;
+        public string ExporterVersion;
+        public string ExporterScript;
+        public string ExporterScriptSha256;
+        public ImportConversionOutputRecord[] Outputs;
+        public ImportConversionMaterialRecord[] Materials;
+    }
+
+    public sealed class ImportConversionOutputRecord
+    {
+        public string RelativePath;
+        public string AssetPath;
+        public string Kind;
+        public long SizeBytes;
+        public string Sha256;
+    }
+
+    public sealed class ImportConversionMaterialRecord
+    {
+        public string Name;
+        public Dictionary<string, string> Maps;
     }
 
     public sealed class ImportFileRecord
@@ -66,33 +100,57 @@ namespace Example.AssetExplorer
                 string.Equals(Path.GetExtension(frozenVariant.LocalPath), ".obj", StringComparison.OrdinalIgnoreCase) &&
                 !frozenVariant.HasDependencies && string.IsNullOrEmpty(frozenVariant.DependencyError) &&
                 (frozenVariant.Dependencies == null || frozenVariant.Dependencies.Count == 0);
+            bool discoverBlend = !string.IsNullOrWhiteSpace(frozenVariant.LocalPath) &&
+                string.Equals(Path.GetExtension(frozenVariant.LocalPath), ".blend", StringComparison.OrdinalIgnoreCase) &&
+                !frozenVariant.HasDependencies && string.IsNullOrEmpty(frozenVariant.DependencyError) &&
+                (frozenVariant.Dependencies == null || frozenVariant.Dependencies.Count == 0);
             if (discover) plan = await ObjDependencyResolver.ResolveAsync(frozenVariant.LocalPath, ct).ConfigureAwait(false);
+            else if (discoverBlend)
+            {
+                if (string.IsNullOrWhiteSpace(frozenVariant.PrimaryPath))
+                    frozenVariant.PrimaryPath = Path.GetFileName(frozenVariant.LocalPath);
+                var status = BlenderToolchain.GetStatus();
+                if (!status.Available)
+                {
+                    plan = ImportPlan.Create(frozenVariant);
+                    await ValidateLocalFilesAsync(plan, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    string scriptPath = BlenderToolchain.ResolveHelperScript(BlendDependencyResolver.InspectScriptName);
+                    plan = await BlendDependencyResolver.ResolveAsync(frozenVariant.LocalPath, status, scriptPath, ct).ConfigureAwait(false);
+                }
+            }
             else
             {
                 if (string.IsNullOrWhiteSpace(frozenVariant.PrimaryPath))
                     frozenVariant.PrimaryPath = !string.IsNullOrWhiteSpace(frozenVariant.LocalPath) ? Path.GetFileName(frozenVariant.LocalPath) :
                         Uri.TryCreate(frozenVariant.DownloadUrl, UriKind.Absolute, out var uri) ? Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath)) : "";
                 plan = ImportPlan.Create(frozenVariant);
-                if (plan.Files.Any(file => !string.IsNullOrWhiteSpace(file.LocalPath)))
-                {
-                    await Task.Run(() =>
-                    {
-                        string sourceRoot = !string.IsNullOrWhiteSpace(plan.Files[0].LocalPath) ? Path.GetDirectoryName(Path.GetFullPath(plan.Files[0].LocalPath)) : null;
-                        foreach (var file in plan.Files)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            if (string.IsNullOrWhiteSpace(file.LocalPath)) continue;
-                            string full = Path.GetFullPath(file.LocalPath);
-                            BundleStager.CheckRoute(full);
-                            if (plan.Files.Count > 1 && (sourceRoot == null || !full.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                                throw new ArgumentException("Local companion escapes the model directory: " + file.RelativePath);
-                            if (!File.Exists(full)) throw new FileNotFoundException("Required local file is missing: " + file.RelativePath);
-                        }
-                    }, ct).ConfigureAwait(false);
-                }
+                await ValidateLocalFilesAsync(plan, ct).ConfigureAwait(false);
             }
             ct.ThrowIfCancellationRequested();
             return new PreparedImport(frozenAsset, frozenVariant, plan);
+        }
+
+        private static Task ValidateLocalFilesAsync(ImportPlan plan, CancellationToken ct)
+        {
+            if (plan == null || !plan.Files.Any(file => !string.IsNullOrWhiteSpace(file.LocalPath)))
+                return Task.CompletedTask;
+            return Task.Run(() =>
+            {
+                string sourceRoot = !string.IsNullOrWhiteSpace(plan.Files[0].LocalPath) ? Path.GetDirectoryName(Path.GetFullPath(plan.Files[0].LocalPath)) : null;
+                foreach (var file in plan.Files)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (string.IsNullOrWhiteSpace(file.LocalPath)) continue;
+                    string full = Path.GetFullPath(file.LocalPath);
+                    BundleStager.CheckRoute(full);
+                    if (plan.Files.Count > 1 && (sourceRoot == null || !full.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                        throw new ArgumentException("Local companion escapes the model directory: " + file.RelativePath);
+                    if (!File.Exists(full)) throw new FileNotFoundException("Required local file is missing: " + file.RelativePath);
+                }
+            }, ct);
         }
 
         public static string GetPreparedImportBlockReason(PreparedImport prepared)
@@ -100,6 +158,13 @@ namespace Example.AssetExplorer
             if (prepared == null) return "Prepare the selected file set first.";
             if (prepared.Plan.Files.Any(file => !string.IsNullOrWhiteSpace(file.DownloadUrl)) && !ExplorerSettings.instance.AllowRemoteImports)
                 return "Remote imports disabled. Enable them in Provider settings and click Apply provider settings.";
+            string primaryRelativePath = prepared.Plan.Files.Count > 0 ? prepared.Plan.Files[0].RelativePath : "";
+            if (string.Equals(Path.GetExtension(primaryRelativePath), ".blend", StringComparison.OrdinalIgnoreCase))
+            {
+                var status = BlenderToolchain.GetStatus();
+                if (!status.Available)
+                    return string.IsNullOrWhiteSpace(status.BlockReason) ? "Blender is required to convert .blend files." : status.BlockReason;
+            }
             return null;
         }
 
@@ -108,14 +173,73 @@ namespace Example.AssetExplorer
             ct.ThrowIfCancellationRequested();
             string reason = GetPreparedImportBlockReason(prepared);
             if (reason != null) throw new InvalidOperationException(reason);
+            bool isBlend = prepared.Plan.Files.Count > 0 &&
+                string.Equals(Path.GetExtension(prepared.Plan.Files[0].RelativePath), ".blend", StringComparison.OrdinalIgnoreCase);
+            BlenderToolStatus blendStatus = null;
+            string exportScript = null;
+            string blenderJobRoot = null;
+            if (isBlend)
+            {
+                blendStatus = BlenderToolchain.GetStatus();
+                if (!blendStatus.Available)
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(blendStatus.BlockReason) ? "Blender is required to convert .blend files." : blendStatus.BlockReason);
+                exportScript = BlenderToolchain.ResolveHelperScript(BlenderModelConverter.ExportScriptName);
+                blenderJobRoot = Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath), "Library/AssetExplorer/Blender");
+            }
             string staging = Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath), "Library/AssetExplorer/Staging");
             var bundle = await BundleStager.StageAsync(prepared.Plan, staging, ct, progress).ConfigureAwait(false);
+            if (!isBlend)
+            {
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return new StagedAsset { Asset = prepared.Asset, Variant = prepared.Variant, Bundle = bundle, FilePath = bundle.Files[0].StagedPath, Sha256 = bundle.Files[0].Sha256 };
+                }
+                catch { bundle.Dispose(); throw; }
+            }
+            BlendConversionResult conversion = null;
             try
             {
                 ct.ThrowIfCancellationRequested();
-                return new StagedAsset { Asset = prepared.Asset, Variant = prepared.Variant, Bundle = bundle, FilePath = bundle.Files[0].StagedPath, Sha256 = bundle.Files[0].Sha256 };
+                progress?.Report(new BundleStageProgress(prepared.Plan.Files[0].RelativePath, 0, 0, 0, "Converting"));
+                conversion = await BlenderModelConverter.ConvertAsync(bundle, blendStatus, exportScript, ct, blenderJobRoot).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                try { bundle.Dispose(); }
+                catch (Exception cleanup)
+                {
+                    Exception derivedCleanup = null;
+                    try { conversion.Dispose(); } catch (Exception error) { derivedCleanup = error; }
+                    conversion = null;
+                    if (derivedCleanup != null)
+                        throw new IOException("Blend conversion succeeded but staging and derived cleanup left residuals.", new AggregateException(cleanup, derivedCleanup));
+                    throw new IOException("Blend conversion succeeded but source staging cleanup left residuals.", cleanup);
+                }
+                var staged = new StagedAsset
+                {
+                    Asset = prepared.Asset,
+                    Variant = prepared.Variant,
+                    Bundle = conversion.Bundle,
+                    FilePath = conversion.Bundle.Files[0].StagedPath,
+                    Sha256 = conversion.Bundle.Files[0].Sha256,
+                    Conversion = conversion.Conversion
+                };
+                conversion = null;
+                return staged;
             }
-            catch { bundle.Dispose(); throw; }
+            catch (Exception failure)
+            {
+                Exception cleanupFailure = null;
+                if (conversion != null)
+                {
+                    try { conversion.Dispose(); }
+                    catch (Exception cleanup) { cleanupFailure = cleanup; }
+                }
+                try { bundle.Dispose(); }
+                catch (Exception cleanup) { cleanupFailure = cleanupFailure == null ? cleanup : new AggregateException(cleanupFailure, cleanup); }
+                if (cleanupFailure != null)
+                    throw new IOException("Blend conversion failed and cleanup left residuals.", new AggregateException(failure, cleanupFailure));
+                throw;
+            }
         }
 
         // No archives, scripts, executable content or Unity packages in MVP.
@@ -219,8 +343,11 @@ namespace Example.AssetExplorer
                 if (staged.Bundle != null)
                 {
                     store = store ?? new ImportRecordStore(Path.Combine(Path.GetDirectoryName(UnityEngine.Application.dataPath), "ProjectSettings/AssetExplorer/imports.json"));
-                    return BundleCommitter.Complete(staged.Bundle, staged.Asset, staged.Variant, store, destination, standalone: staged.Bundle.Files.Count == 1);
+                    return BundleCommitter.Complete(staged.Bundle, staged.Asset, staged.Variant, store, destination,
+                        standalone: staged.Bundle.Files.Count == 1 && staged.Conversion == null, conversion: staged.Conversion);
                 }
+                if (string.Equals(Path.GetExtension(staged.FilePath ?? ""), ".blend", StringComparison.OrdinalIgnoreCase))
+                    throw new NotSupportedException("Raw .blend files are never published into Assets; use the prepared .blend conversion import.");
                 if (string.IsNullOrWhiteSpace(destination) ||
                     !destination.Replace('\\', '/').StartsWith("Assets/", StringComparison.Ordinal) ||
                     destination.Contains("..") || Path.IsPathRooted(destination))
