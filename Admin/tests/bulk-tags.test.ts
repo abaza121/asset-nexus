@@ -264,3 +264,29 @@ describe('applied changes after a lost answer', () => {
     expect(storedTags).toEqual(['wood']);
   });
 });
+
+
+describe('read-only failures before any change is sent', () => {
+  it('does not claim success when a retry sees externally applied tags without this run sending a change', async () => {
+    let reads = 0;
+    const api: TagApi = {
+      asset: async id => asset(id),
+      annotations: async id => {
+        reads++;
+        if (reads === 1) throw new ApiError(503, 'BUSY', 'Busy reading annotation.');
+        return annotation(id, { tags: ['wood', 'new'] });
+      },
+      saveAnnotation: async () => {
+        throw new Error('save should not be called');
+      },
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-tag-add',
+      items: [{ id: 'a', name: 'a.png' }],
+      task: createTagTask(api, { mode: 'add', tags: ['new'], hasDraft: () => false }),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'skipped', attempts: 2 });
+    expect(state.items[0].reason).toMatch(/Nothing would change/);
+  });
+});

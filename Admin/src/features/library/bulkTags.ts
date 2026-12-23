@@ -117,7 +117,7 @@ export function createTagTask(api: TagApi, options: TagTaskOptions): BulkTask {
     }
     const change = computeTagChange(annotation.tags, options.tags, options.mode);
     if (change.status === 'skipped') {
-      if (context.attempt > 1 && change.reason.startsWith('Nothing would change')) {
+      if (context.commitSent && change.reason.startsWith('Nothing would change')) {
         const lower = (value: string) => value.toLowerCase();
         if (options.mode === 'add') {
           const allPresent = options.tags.every(tag => annotation.tags.some(existing => lower(existing) === lower(tag)));

@@ -46,6 +46,7 @@ export interface BulkTaskContext {
   signal: AbortSignal;
   readonly attempt: number;
   readonly key: string;
+  readonly commitSent: boolean;
   rotateKey(): void;
   sleep(ms: number): Promise<void>;
   setNote(note: string | undefined): void;
@@ -163,6 +164,7 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
     activeItems.set(item.id, active);
     let attempt = 0;
     let key = keys.keyFor(options.action, item.id);
+    let changeSent = false;
     const context: BulkTaskContext = {
       action: options.action,
       assetId: item.id,
@@ -172,6 +174,9 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
       },
       get key() {
         return key;
+      },
+      get commitSent() {
+        return changeSent;
       },
       rotateKey() {
         keys.rotate(options.action, item.id);
@@ -184,6 +189,7 @@ export async function runBulkTasks<T extends BulkItemRef = BulkItemRef>(options:
       },
       async commit<X>(operation: () => Promise<X>): Promise<X> {
         if (controller.signal.aborted) throw abortError();
+        changeSent = true;
         active.inCommit++;
         try {
           return await operation();

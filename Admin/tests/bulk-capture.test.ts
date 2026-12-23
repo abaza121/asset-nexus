@@ -376,7 +376,7 @@ describe('createCaptureTask', () => {
     release();
     const state = await pending;
     expect(state.items[0].status).toBe('cancelled');
-    expect(state.items[0].reason).toMatch(/capture job/i);
+    expect(state.items[0].reason).toMatch(/capture job was created and can be cancelled below/i);
     expect(state.items[1].status).toBe('cancelled');
     expect(createdJobs).toEqual(['job-created-during-cancel']);
     expect(settledJobs).toEqual([]);

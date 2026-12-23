@@ -153,7 +153,7 @@ export function createCaptureTask(api: CaptureApi, options: CaptureTaskOptions =
           throw new BulkDefinitiveError(created.status === 'failed' ? failedReason(created) : 'Capture was canceled.');
         }
         if (signal.aborted) {
-          throw abortError('Cancelled after creating the capture job; the job was queued for cancellation.');
+          throw abortError('Cancelled: the capture job was created and can be cancelled below.');
         }
         job = created;
         break;

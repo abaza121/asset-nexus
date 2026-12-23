@@ -159,3 +159,52 @@ describe('applied lifecycle changes after a lost answer', () => {
     expect(calls).toBe(1);
   });
 });
+
+
+describe('read-only failures before any lifecycle change is sent', () => {
+  it('does not claim archive success when only reads failed before an external archive happened', async () => {
+    let reads = 0;
+    const api: LifecycleTaskApi = {
+      asset: async id => {
+        reads++;
+        if (reads === 1) throw new ApiError(503, 'BUSY', 'Busy reading asset.');
+        return asset(id, { archivedAt: '2026-12-23T00:00:00Z' });
+      },
+      archiveAsset: async () => {
+        throw new Error('archive should not be called');
+      },
+      restoreAsset: async () => asset('a'),
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-archive',
+      items: [{ id: 'a', name: 'a' }],
+      task: createLifecycleTask(api, 'archive'),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'skipped', attempts: 2 });
+    expect(state.items[0].reason).toBe('Already archived.');
+  });
+
+  it('does not claim restore success when only reads failed before an external restore happened', async () => {
+    let reads = 0;
+    const api: LifecycleTaskApi = {
+      asset: async id => {
+        reads++;
+        if (reads === 1) throw new ApiError(503, 'BUSY', 'Busy reading asset.');
+        return asset(id);
+      },
+      archiveAsset: async () => asset('a'),
+      restoreAsset: async () => {
+        throw new Error('restore should not be called');
+      },
+    };
+    const state = await runBulkTasks({
+      action: 'bulk-restore',
+      items: [{ id: 'a', name: 'a' }],
+      task: createLifecycleTask(api, 'restore'),
+      sleep: noSleep,
+    });
+    expect(state.items[0]).toMatchObject({ status: 'skipped', attempts: 2 });
+    expect(state.items[0].reason).toBe('Not archived.');
+  });
+});

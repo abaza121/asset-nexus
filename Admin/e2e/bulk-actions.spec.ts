@@ -561,7 +561,7 @@ test('cancel waits for an in-flight capture create and offers the created job fo
   await expect(panel.getByTestId('bulk-run-status')).toContainText(/Cancelling/);
   releaseCreate();
   await expect(panel.getByTestId('bulk-results-summary')).toContainText('Succeeded 0 · Skipped 0 · Failed 0 · Cancelled 1', { timeout: 15000 });
-  await expect(panel.getByTestId('bulk-item-' + crate.id)).toContainText(/capture job/i);
+  await expect(panel.getByTestId('bulk-item-' + crate.id)).toContainText(/capture job was created and can be cancelled below/i);
   const cancelJob = panel.getByRole('button', { name: 'Cancel 1 capture job from this run', exact: true });
   await expect(cancelJob).toBeVisible();
   await cancelJob.click();

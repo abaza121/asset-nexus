@@ -247,6 +247,25 @@ describe('runBulkTasks', () => {
     expect(state.items[0].status).toBe('succeeded');
   });
 
+  it('tracks whether a changing commit was actually sent for the asset', async () => {
+    const before: boolean[] = [];
+    let after: boolean | undefined;
+    const state = await runBulkTasks({
+      action: 'bulk-change',
+      items: items(1),
+      sleep: noSleep,
+      task: async (_item, context) => {
+        before.push(context.commitSent);
+        await context.commit(async () => undefined);
+        after = context.commitSent;
+        return { status: 'succeeded' };
+      },
+    });
+    expect(before).toEqual([false]);
+    expect(after).toBe(true);
+    expect(state.items[0].status).toBe('succeeded');
+  });
+
   it('merges retry results and counts only updated states', () => {
     const previous: BulkItemResult[] = [
       { id: 'a', name: 'a.png', status: 'succeeded', attempts: 1 },

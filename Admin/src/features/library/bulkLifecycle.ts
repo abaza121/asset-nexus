@@ -23,13 +23,13 @@ export function createLifecycleTask(api: LifecycleTaskApi, action: LifecycleBulk
       throw new BulkDefinitiveError(error instanceof Error ? error.message : 'Could not read the asset.');
     }
     if (action === 'archive' && asset.archivedAt) {
-      if (context.attempt > 1) {
+      if (context.commitSent) {
         return { status: 'succeeded', reason: 'Already archived on retry; the earlier uncertain attempt was applied.' };
       }
       return { status: 'skipped', reason: 'Already archived.' };
     }
     if (action === 'restore' && !asset.archivedAt) {
-      if (context.attempt > 1) {
+      if (context.commitSent) {
         return { status: 'succeeded', reason: 'Already restored on retry; the earlier uncertain attempt was applied.' };
       }
       return { status: 'skipped', reason: 'Not archived.' };
