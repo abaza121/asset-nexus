@@ -21,7 +21,7 @@ At most two workers run at once. A1 and B1 run on Claude Code with Sonnet 5.6 at
 | A: catalog | `Server/`, `Admin/` | Own Git worktree and branch | Worker commits on its own branch |
 | B: Unity and release | `Package/`, `NexusWorkbench/`, `.github/`, `Docs/`, root `README.md` | Main checkout | Coordinator commits after review |
 
-Lane A needs a worktree because the user's live catalog server runs from the main checkout's `Server/target` and `Admin/dist`. **Nobody may stop that server (port 8787), touch `D:\AssetNexus`, or build into those two folders in the main checkout.** Nobody may touch Unity Editors open on other projects.
+Lane A keeps its own worktree so the two lanes do not collide. The user stopped using the live catalog server on 2026-12-23, so port 8787, `Server/target` and `Admin/dist` in the main checkout no longer need protecting. **The data in `D:\AssetNexus` is still the user's: do not change or delete it.** Nobody may touch Unity Editors open on other projects.
 
 A lane does not edit the other lane's folders. It asks the coordinator instead.
 
@@ -84,7 +84,7 @@ After each task the coordinator reads the diff and the evidence, sends fixes bac
 |---|---|
 | Wrong textures attached to a model in bulk add | Review table, visible reason for each match, nothing uploaded before confirmation |
 | Permanent delete loses data | Archive first, uploads only, explicit confirmation, path checks, restart test |
-| Schema change damages the user's live library | Additive migration tested on a database created at schema 10; the live server is not upgraded by workers |
+| Schema change damages the user's live library | Additive migration tested on a database created at schema 10; workers never open the data in `D:\AssetNexus` |
 | Large folders freeze the dashboard | Hash one file at a time, two uploads at once, bounded list rendering, cancel at any point |
 | AI tagging sends images outside this computer | Off unless run explicitly; states what is sent and where; tests use a fake model |
 | Unity 6000.0 needs a large download on a disk that is 98% full (about 75 GB free) | Install the Editor only, no platform modules; report instead of forcing if elevation is needed |
