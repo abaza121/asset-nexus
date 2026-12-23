@@ -11,10 +11,25 @@ import { Button } from '../../components/ui/button';
 import { AssetThumbnail } from './AssetThumbnail';
 import { AssetLifecycleControls, QuickRestoreButton } from './AssetLifecycleControls';
 import { formatArchivedAt } from './assetLifecycle';
+import { BulkActionsPanel, type BulkAction } from './BulkActionsPanel';
+import {
+  clearBulkSelection,
+  selectAssetsOnPage,
+  toggleSelectedAsset,
+  type SelectedAsset,
+} from './bulkSelection';
 
 const VIEW_STORAGE_KEY = 'asset-nexus:asset-view';
 
-export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty: boolean) => void }) {
+export function LibraryPage({
+  api,
+  onDirty,
+  onBulkRunning,
+}: {
+  api: ApiClient;
+  onDirty: (dirty: boolean) => void;
+  onBulkRunning: (running: boolean) => void;
+}) {
   const cache = useQueryClient();
   const title = useRef<HTMLHeadingElement>(null);
   const lastFocus = useRef('');
@@ -35,6 +50,14 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
       return 'grid';
     }
   });
+  const [selectedAssets, setSelectedAssets] = useState<SelectedAsset[]>([]);
+  const [selectionMessage, setSelectionMessage] = useState('');
+  const [panelAction, setPanelAction] = useState<BulkAction | undefined>(undefined);
+  const [bulkRunning, setBulkRunning] = useState(false);
+
+  useEffect(() => {
+    return () => onBulkRunning(false);
+  }, [onBulkRunning]);
 
   const library = useQuery({
     queryKey: ['assets', scope, search, type, page],
@@ -95,6 +118,57 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
     setScope(next);
     setPage(1);
     setNotice('');
+    if (selectedAssets.length > 0) {
+      setSelectedAssets(clearBulkSelection());
+      setSelectionMessage('Selection cleared: switching between Active and Archived clears the selection.');
+    } else {
+      setSelectionMessage('');
+    }
+  }
+
+  function toggleSelected(asset: Asset) {
+    if (panelAction) return;
+    const change = toggleSelectedAsset(selectedAssets, { id: asset.id, name: asset.name });
+    setSelectedAssets(change.selection);
+    setSelectionMessage(change.message ?? '');
+  }
+
+  function selectCurrentPage() {
+    if (panelAction || !library.data) return;
+    const change = selectAssetsOnPage(
+      selectedAssets,
+      library.data.items.map(asset => ({ id: asset.id, name: asset.name })),
+    );
+    setSelectedAssets(change.selection);
+    setSelectionMessage(change.message ?? '');
+  }
+
+  function clearSelection() {
+    if (panelAction) return;
+    setSelectedAssets(clearBulkSelection());
+    setSelectionMessage('Selection cleared.');
+  }
+
+  function openBulkPanel(action: BulkAction) {
+    if (selectedAssets.length === 0) return;
+    setPanelAction(action);
+  }
+
+  function closeBulkPanel() {
+    setPanelAction(undefined);
+    setSelectionMessage('');
+  }
+
+  function handleBulkRunning(value: boolean) {
+    setBulkRunning(value);
+    onBulkRunning(value);
+  }
+
+  function handleBulkFinished() {
+    void cache.invalidateQueries({ queryKey: ['assets'] });
+    void cache.invalidateQueries({ queryKey: ['asset'] });
+    void cache.invalidateQueries({ queryKey: ['annotations'] });
+    void cache.invalidateQueries({ queryKey: ['history'] });
   }
 
   function changeView(next: 'grid' | 'list') {
@@ -164,6 +238,17 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
           />
         </div>
       </div>
+      {panelAction && (
+        <BulkActionsPanel
+          key={panelAction}
+          api={api}
+          action={panelAction}
+          selected={selectedAssets}
+          onRunningChange={handleBulkRunning}
+          onFinished={handleBulkFinished}
+          onClose={closeBulkPanel}
+        />
+      )}
       <div className={'library-layout' + (selected ? ' has-selection' : '')}>
         <section aria-label="Library results" className="panel results" ref={resultsRef} tabIndex={-1}>
           <LibraryControls
@@ -198,6 +283,54 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
               </Button>
             </div>
           </div>
+          <div className="bulk-selection-bar" role="group" aria-label="Bulk selection">
+            <p data-testid="bulk-selection-count">
+              <strong>{selectedAssets.length}</strong> selected{selectedAssets.length >= 500 ? ' · 500 asset limit reached' : ''}
+            </p>
+            <div className="actions">
+              <Button
+                variant="outline"
+                className="button-small"
+                disabled={!!panelAction || bulkRunning || library.isPending || !library.data || library.data.items.length === 0}
+                onClick={selectCurrentPage}
+              >
+                Select this page
+              </Button>
+              <Button
+                variant="outline"
+                className="button-small"
+                disabled={!!panelAction || bulkRunning || selectedAssets.length === 0}
+                onClick={clearSelection}
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+          <div className="bulk-actions-bar" role="group" aria-label="Bulk actions">
+            <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('add-tags')}>
+              Add tags
+            </Button>
+            <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('remove-tags')}>
+              Remove tags
+            </Button>
+            <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('capture')}>
+              Capture assets
+            </Button>
+            {scope === 'active' ? (
+              <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('archive')}>
+                Archive assets
+              </Button>
+            ) : (
+              <Button variant="outline" disabled={!!panelAction || bulkRunning || selectedAssets.length === 0} onClick={() => openBulkPanel('restore')}>
+                Restore assets
+              </Button>
+            )}
+          </div>
+          {selectionMessage && (
+            <p data-testid="bulk-selection-message" role="status" className="library-notice">
+              {selectionMessage}
+            </p>
+          )}
           {notice && (
             <p role="status" className="library-notice">
               {notice}
@@ -214,6 +347,16 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
                 <ul className="asset-grid">
                   {library.data.items.map(asset => (
                     <li key={asset.id} className="asset-grid-item">
+                      <label className="asset-select" title={'Select ' + asset.name}>
+                        <input
+                          type="checkbox"
+                          aria-label={'Select ' + asset.name}
+                          checked={selectedAssets.some(item => item.id === asset.id)}
+                          disabled={!!panelAction || bulkRunning}
+                          onChange={() => toggleSelected(asset)}
+                        />
+                        <span>Select</span>
+                      </label>
                       <button
                         data-asset-id={asset.id}
                         aria-label={asset.name}
@@ -242,27 +385,39 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
                 <ul className="asset-list">
                   {library.data.items.map(asset => (
                     <li key={asset.id} className="asset-list-item">
-                      <button
-                        data-asset-id={asset.id}
-                        aria-label={asset.name}
-                        className="asset-row"
-                        aria-pressed={selected === asset.id}
-                        onClick={() => select(asset.id)}
-                      >
-                        <span>
-                          <strong>{asset.name}</strong>
-                          <small>
-                            {asset.type} · {(asset.sizeBytes / 1024).toFixed(1)} KiB{asset.available ? '' : ' · unavailable'}
-                            {asset.archivedAt && (
-                              <>
-                                <br />
-                                <time dateTime={asset.archivedAt}>Archived {formatArchivedAt(asset.archivedAt)}</time>
-                              </>
-                            )}
-                          </small>
-                        </span>
-                        <span aria-hidden="true">→</span>
-                      </button>
+                      <div className="asset-list-row">
+                        <label className="asset-select asset-select-list" title={'Select ' + asset.name}>
+                          <input
+                            type="checkbox"
+                            aria-label={'Select ' + asset.name}
+                            checked={selectedAssets.some(item => item.id === asset.id)}
+                            disabled={!!panelAction || bulkRunning}
+                            onChange={() => toggleSelected(asset)}
+                          />
+                          <span>Select</span>
+                        </label>
+                        <button
+                          data-asset-id={asset.id}
+                          aria-label={asset.name}
+                          className="asset-row"
+                          aria-pressed={selected === asset.id}
+                          onClick={() => select(asset.id)}
+                        >
+                          <span>
+                            <strong>{asset.name}</strong>
+                            <small>
+                              {asset.type} · {(asset.sizeBytes / 1024).toFixed(1)} KiB{asset.available ? '' : ' · unavailable'}
+                              {asset.archivedAt && (
+                                <>
+                                  <br />
+                                  <time dateTime={asset.archivedAt}>Archived {formatArchivedAt(asset.archivedAt)}</time>
+                                </>
+                              )}
+                            </small>
+                          </span>
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      </div>
                       {asset.archivedAt && <QuickRestoreButton api={api} asset={asset} onRestored={handleQuickRestored} />}
                     </li>
                   ))}

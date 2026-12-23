@@ -408,13 +408,16 @@ test('supports keyboard selection with visible focus and announces the selection
 
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await page.getByRole('button', { name: 'List', exact: true }).focus();
-  await page.keyboard.press('Tab');
-  const listFocus = await page.evaluate(() => ({
-    label: document.activeElement?.getAttribute('aria-label') ?? '',
-    isRow: document.activeElement?.classList.contains('asset-row') ?? false,
-    outlineStyle: getComputedStyle(document.activeElement as HTMLElement).outlineStyle,
-    outlineWidth: parseFloat(getComputedStyle(document.activeElement as HTMLElement).outlineWidth),
-  }));
+  let listFocus = { label: '', isRow: false, outlineStyle: 'none', outlineWidth: 0 };
+  for (let index = 0; index < 6 && !listFocus.isRow; index++) {
+    await page.keyboard.press('Tab');
+    listFocus = await page.evaluate(() => ({
+      label: document.activeElement?.getAttribute('aria-label') ?? '',
+      isRow: document.activeElement?.classList.contains('asset-row') ?? false,
+      outlineStyle: getComputedStyle(document.activeElement as HTMLElement).outlineStyle,
+      outlineWidth: parseFloat(getComputedStyle(document.activeElement as HTMLElement).outlineWidth),
+    }));
+  }
   expect(listFocus.isRow).toBe(true);
   expect(listFocus.outlineStyle).toBe('solid');
   expect(listFocus.outlineWidth).toBeGreaterThanOrEqual(2);

@@ -28,6 +28,7 @@ export function lifecycleErrorMessage(error: unknown, action: LifecycleAction): 
 }
 
 export function shouldReuseIntentKey(error: unknown): boolean {
+  if (error && typeof error === 'object' && (error as { definitive?: unknown }).definitive === true) return false;
   if (!(error instanceof ApiError)) return true;
   if (error.status === 503 || error.status === 0 || error.code === 'BUSY') return true;
   return error.status === 409 && error.code === 'IN_PROGRESS';
@@ -36,6 +37,7 @@ export function shouldReuseIntentKey(error: unknown): boolean {
 export interface IntentKeyStore {
   keyFor(action: string, assetId: string): string;
   settle(action: string, assetId: string, error?: unknown): void;
+  rotate(action: string, assetId: string): void;
   clear(): void;
 }
 
@@ -54,6 +56,9 @@ export function createIntentKeyStore(randomUUID: () => string = () => crypto.ran
     },
     settle(action, assetId, error) {
       if (error === undefined || !shouldReuseIntentKey(error)) keys.delete(idFor(action, assetId));
+    },
+    rotate(action, assetId) {
+      keys.delete(idFor(action, assetId));
     },
     clear() {
       keys.clear();
