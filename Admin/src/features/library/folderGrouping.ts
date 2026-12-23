@@ -453,6 +453,30 @@ async function parseObj(model: FolderEntry, usableByLower: Map<string, FolderEnt
   return { companions, requiredPaths: requiredPaths.slice().sort(comparePaths), problems: uniqueProblems(problems) };
 }
 
+const TEXTURE_FOLDER_NAMES = new Set(['textures', 'texture', 'tex', 'maps', 'materials']);
+const ROLE_WORDS = ['albedo', 'diffuse', 'normal', 'roughness', 'metallic', 'metalness', 'smoothness', 'gloss', 'specular', 'occlusion', 'ao', 'height', 'displacement', 'opacity', 'alpha', 'emission', 'emissive'];
+
+function splitNameWords(stem: string): string[] {
+  const spaced = stem.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+  return spaced.toLowerCase().split(/[^a-z0-9]+/u).filter(Boolean);
+}
+
+function roleWordForImage(imagePath: string): string | undefined {
+  const tokens = splitNameWords(stripExtension(imagePath));
+  for (let index = 0; index + 1 < tokens.length; index++) {
+    if (tokens[index] === 'base' && tokens[index + 1] === 'color') return 'base color';
+  }
+  if (tokens.includes('basecolor')) return 'base color';
+  for (const role of ROLE_WORDS) if (tokens.includes(role)) return role;
+  return undefined;
+}
+
+function insideModelDir(modelDir: string, imagePath: string): boolean {
+  if (modelDir === '') return true;
+  const lowerDir = modelDir.toLowerCase() + '/';
+  return imagePath.toLowerCase().startsWith(lowerDir);
+}
+
 export async function buildFolderPlan(entries: FolderEntry[]): Promise<FolderPlan> {
   const skipped: SkippedFile[] = [];
   const skippedByLower: SkippedLookup = new Map();
@@ -508,11 +532,12 @@ export async function buildFolderPlan(entries: FolderEntry[]): Promise<FolderPla
     const modelDir = dirname(model.path);
     const modelStem = stripExtension(model.path).toLowerCase();
     const soleModel = directModelsByDir.get(modelDir.toLowerCase()) === 1;
+    const fbmFolder = modelStem + '.fbm';
     for (const image of imageEntries) {
       const imageDir = dirname(image.path);
       const sameDir = imageDir === modelDir;
-      const nested = modelDir === '' ? true : imageDir === modelDir || imageDir.toLowerCase().startsWith(modelDir.toLowerCase() + '/');
-      if (!sameDir && !nested) continue;
+      const nested = sameDir || insideModelDir(modelDir, image.path);
+      if (!nested) continue;
       const reasons: string[] = [];
       const imageStem = stripExtension(image.path).toLowerCase();
       if (imageStem === modelStem || (imageStem.startsWith(modelStem) && !/[a-z0-9]/.test(imageStem[modelStem.length] ?? ''))) {
@@ -520,9 +545,17 @@ export async function buildFolderPlan(entries: FolderEntry[]): Promise<FolderPla
       }
       const rel = modelDir === '' ? image.path : image.path.slice(modelDir.length + 1);
       const segments = rel.split('/');
-      const texturesSegment = segments.length > 1 ? segments[0] : undefined;
-      if (soleModel && texturesSegment && texturesSegment.toLowerCase() === 'textures') {
-        reasons.push('"' + texturesSegment + '" folder beside the only model in its folder');
+      if (soleModel && sameDir) {
+        const role = roleWordForImage(image.path);
+        if (role) reasons.push('Role word "' + role + '" in an image beside the model');
+      }
+      if (soleModel && segments.length > 1) {
+        const directorySegments = segments.slice(0, -1);
+        const folderSegment = directorySegments.find(segment => {
+          const lower = segment.toLowerCase();
+          return TEXTURE_FOLDER_NAMES.has(lower) || lower === fbmFolder;
+        });
+        if (folderSegment) reasons.push('Inside the "' + folderSegment + '" folder beside the model');
       }
       if (reasons.length === 0) continue;
       const key = image.path.toLowerCase();
@@ -562,10 +595,39 @@ export async function buildFolderPlan(entries: FolderEntry[]): Promise<FolderPla
     suggestionsByModel.set(modelPath, list);
   }
 
+  const assignedImages = new Set<string>();
+  for (const existing of groupsById.values()) {
+    for (const companion of existing.companions) assignedImages.add(companion.sourcePath.toLowerCase());
+  }
+  for (const list of suggestionsByModel.values()) {
+    for (const companion of list) assignedImages.add(companion.sourcePath.toLowerCase());
+  }
   for (const model of suggestEntries) {
     const group = makeGroup(model);
-    group.notes = notesByModel.get(model.path) ?? [];
-    groupsById.set(model.path, withGroupCompanions(group, suggestionsByModel.get(model.path) ?? []));
+    const suggestions = suggestionsByModel.get(model.path) ?? [];
+    const notes = [...(notesByModel.get(model.path) ?? [])];
+    if (suggestions.length === 0) {
+      const modelDir = dirname(model.path);
+      const unassigned = imageEntries.filter(image => insideModelDir(modelDir, image.path) && !assignedImages.has(image.path.toLowerCase()));
+      if (unassigned.length > 0) {
+        const shown = unassigned.slice(0, 5).map(image => image.path);
+        const extra = unassigned.length > 5 ? ' and ' + (unassigned.length - 5) + ' more' : '';
+        notes.push(
+          'No textures were suggested for ' +
+            basename(model.path) +
+            ', but its folder has ' +
+            unassigned.length +
+            ' unassigned image' +
+            (unassigned.length === 1 ? '' : 's') +
+            ': ' +
+            shown.join(', ') +
+            extra +
+            '.',
+        );
+      }
+    }
+    group.notes = notes;
+    groupsById.set(model.path, withGroupCompanions(group, suggestions));
   }
 
   const modelGroups = modelEntries.map(entry => groupsById.get(entry.path)!).sort((a, b) => comparePaths(a.path, b.path));

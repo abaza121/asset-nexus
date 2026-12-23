@@ -49,3 +49,25 @@ progress{width:100%;height:.65rem}
  .folder-pagination{flex-wrap:wrap}
  .folder-pagination span{flex-basis:100%;order:-1}
 }
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.library-toolbar{display:flex;justify-content:space-between;gap:.75rem;flex-wrap:wrap;align-items:center;margin:.25rem 0 1rem}
+.segmented{display:inline-flex;gap:.25rem}
+.segmented .button{padding:.35rem .75rem}
+.library-notice{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:.5rem .75rem}
+.results:focus{outline:3px solid var(--focus);outline-offset:3px}
+.asset-grid{list-style:none;margin:0 0 1rem;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:.75rem}
+.asset-grid-item{display:grid;gap:.35rem;min-width:0;align-content:start}
+.asset-card{display:grid;grid-template-rows:auto 1fr;gap:.5rem;text-align:left;width:100%;min-width:0;border:1px solid var(--line);border-radius:6px;padding:.5rem;background:var(--surface);color:var(--text)}
+.asset-card[aria-pressed=true]{background:var(--bg);box-shadow:inset 0 0 0 2px var(--accent)}
+.asset-card-body{display:grid;gap:.15rem;min-width:0}
+.asset-card-body strong,.asset-card-body small{display:block;overflow-wrap:anywhere}
+.asset-card-body small{font-weight:400}
+.asset-thumbnail{width:100%;aspect-ratio:4/3;border-radius:4px;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;overflow:hidden}
+.asset-thumbnail img{width:100%;height:100%;object-fit:cover;display:block}
+.thumbnail-placeholder{color:var(--muted);font-weight:700;letter-spacing:.06em;text-transform:uppercase;font-size:.75rem}
+.asset-list-item{display:grid;gap:.25rem}
+.asset-restore-actions{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;min-width:0}
+.asset-restore-actions [role=alert]{font-size:.8rem}
+.button-danger{color:var(--danger);border-color:var(--danger)}
+.delete-dialog{width:min(520px,calc(100vw - 2rem))}
+@media(max-width:899px){.library-toolbar{gap:.5rem}.asset-grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}}
