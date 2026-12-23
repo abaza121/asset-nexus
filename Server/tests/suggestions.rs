@@ -424,3 +424,86 @@ async fn suggestion_schema_evidence_versions_and_concurrent_receipt_replay_are_s
     assert_eq!(admin_list["totalItems"], 2);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn old_renderer_model_capture_is_rejected_as_new_suggestion_evidence() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("a.obj"), b"v 0 0 0").unwrap();
+    std::fs::write(root.join("picture.png"), b"not needed for model test").unwrap();
+    let state = t.path().join("state");
+    let mut tokens = Vec::new();
+    let mut principals = Vec::new();
+    for role in ["admin", "agent"] {
+        let file = t.path().join(uuid::Uuid::new_v4().to_string());
+        principals.push(create_token(&state, role, &file).unwrap());
+        tokens.push(std::fs::read_to_string(file).unwrap());
+    }
+    let server = RunningServer::start(&root, &state, 0, None).await.unwrap();
+    let store = Store::open(&state).unwrap();
+    let asset = asset_nexus_server::library::list(&store, "", Some("model"), 1, 50)
+        .unwrap()
+        .items
+        .remove(0);
+    let old_id = uuid::Uuid::new_v4().to_string();
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let insert = |id: &str, renderer: &str| {
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO captures(id,asset_id,revision,preset,requester,status,manifest,created_at) VALUES (?1,?2,?3,'model-v1',?4,'succeeded',?5,'fixture')",
+                params![id, asset.id, asset.revision, principals[1], json!({"rendererVersion": renderer}).to_string()],
+            )
+            .unwrap();
+    };
+    insert(&old_id, "three-187");
+    insert(&new_id, "three-187-materials-v1");
+    let c = reqwest::Client::new();
+    let url = format!("{}/api/v1/assets/{}/suggestions", server.origin(), asset.id);
+    let body = |capture: &str| {
+        json!({
+            "assetRevision": asset.revision,
+            "expectedAnnotationVersion": 0,
+            "captureIds": [capture],
+            "model": "supplied-tags; no inference",
+            "tags": ["draft-only"],
+            "description": "pending suggestion"
+        })
+    };
+    let post = |key: &str, payload: serde_json::Value| {
+        c.post(&url)
+            .bearer_auth(&tokens[1])
+            .header("Idempotency-Key", key)
+            .json(&payload)
+    };
+    let old = post("old-renderer", body(&old_id)).send().await.unwrap();
+    assert_eq!(old.status(), 422);
+    let old_body: serde_json::Value = old.json().await.unwrap();
+    assert_eq!(old_body["error"]["code"], "VALIDATION_ERROR");
+    assert!(
+        old_body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("outdated renderer")
+    );
+    assert!(
+        store
+            .connect()
+            .unwrap()
+            .query_row("SELECT count(*) FROM suggestions", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap()
+            == 0
+    );
+    assert_eq!(
+        post("new-renderer", body(&new_id))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
+    server.stop().await;
+}

@@ -41,7 +41,7 @@ test('OBJ is visibly rendered by the shared scene with fixed camera', async ({ p
   const viewer = await openAsset(page, asset!.id, 'ready');
   await expect(viewer).toHaveAttribute('data-preset', 'model-v1');
   await expect(viewer).toHaveAttribute('data-viewport', JSON.stringify({ width: 1024, height: 1024, dpr: 1 }));
-  await expect(viewer).toHaveAttribute('data-renderer', 'three-187');
+  await expect(viewer).toHaveAttribute('data-renderer', 'three-187-materials-v1');
   await expect(viewer).toHaveAttribute('data-warnings', JSON.stringify(['materialsIncomplete']));
   const capability = await page.evaluate(() => {
     const canvas = document.createElement('canvas');

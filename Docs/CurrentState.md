@@ -33,7 +33,7 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 
 ## Known limits
 
-- Browser OBJ/MTL rendering is a neutral fallback. Uploaded `.blend` files show a browser placeholder with original download; browsers never convert them.
+- Browser OBJ/MTL rendering uses declared companion materials (MTL 2 MiB, 64 KiB lines, at most 64 files; exact paths; vertex colours and neutral fallback for faces without material). Missing materials warn `materialsIncomplete` and are not colour-tagged by the auto-tag prompt. Uploaded `.blend` files show a browser placeholder with original download; browsers never convert them.
 - No general PBR/FBX companion discovery, rename/move identity migration, cloud sync, LAN/TLS access, authenticated hosted providers, archive extraction, script/executable import, folder watching, or persistent local search index.
 - Local catalog scans and final import steps still run on the Editor main thread; the 10,000-file performance benchmark in NFR-04 has not been measured.
 - Unity embedded material binding is session-cached; a hard model reimport resets it. Add-asset companion selection is flat multi-file.
@@ -46,7 +46,7 @@ Asset Nexus is a Unity Editor asset explorer with an optional local Rust service
 
 ## Open decisions and work
 
-- **AI auto-tag quality**: checked only on six simple sample assets and a few single pictures. The default model makes mistakes, and colour tags for OBJ assets describe the neutral browser render, not the real textures.
+- **AI auto-tag quality**: checked only on six simple sample assets and a few single pictures. The default model makes mistakes; complete-material OBJ captures now render MTL colours, while missing-material captures carry `materialsIncomplete` and are not colour-tagged.
 - **Release channel**: publishing and distribution outside this repository have not been set up; the release identity, MIT license and Windows-only first platform are decided.
 - **Old Unity support**: no work is planned for Unity versions older than 6000.6; B4 is dropped.
 

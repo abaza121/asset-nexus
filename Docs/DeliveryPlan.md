@@ -16,7 +16,7 @@ Updated 2026-12-23. This page lists what is done and what remains open. Commands
 
 ## Open
 
-- **AI auto-tag quality:** try the local model on a larger set of real assets. Textured OBJ rendering in the browser would make colour tags useful. The Anthropic provider has had no live run.
+- **AI auto-tag quality:** try the local model on a larger set of real assets. OBJ material rendering and colour fidelity are implemented (renderer `three-187-materials-v1`); missing materials are marked `materialsIncomplete` and excluded from colour tagging. The Anthropic provider has had no live run.
 - **NFR-04 performance benchmark:** warm local search of 10,000 files and cancellation latency have not been measured; local scans and final import steps can still block.
 - **Unity tests in CI:** optional; needs a licensed Unity runner, matching Editor and Blender installs.
 - **`.meta` write error:** intermittent in asset-writing Unity tests. The probe showed errors only in the normal workspace folder (5 error lines in 3 runs) and none in a short-path temp copy (0 in 3 runs); cause unknown ([probe log](log-2026-12-23-meta-write-probe.md)). When it appears, rerun from a short-path copy outside the workspace.

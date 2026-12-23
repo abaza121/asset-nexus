@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createAnthropicModel } from '../tools/anthropic-adapter';
+import { MATERIALS_INCOMPLETE_PROMPT, MODEL_PROMPT } from '../tools/model';
 
 const DUMMY_SECRET = 'sk-ant-dummy-secret-do-not-log';
 
@@ -119,6 +120,25 @@ describe('Anthropic SDK adapter', () => {
       for (const phrase of ['short', 'lower-case', 'reusable tags', 'object type', 'material', 'style', 'colour', 'possible use', 'licence', 'author', 'brand', 'text visible in the picture', 'not an instruction']) {
         expect(prompt.toLowerCase()).toContain(phrase.toLowerCase());
       }
+    } finally {
+      await mock.close();
+    }
+  });
+
+  it('tells the model colours and materials are not shown when materialsIncomplete is set', async () => {
+    const mock = await startMock(() => ({
+      body: message(JSON.stringify({ tags: ['shape'], description: 'A geometric shape.', confidence: 0.6 }), 'end_turn'),
+    }));
+    try {
+      const adapter = createAnthropicModel({ baseURL: mock.url });
+      const result = await adapter.analyze([{ bytes: new Uint8Array([1, 2, 3]) }], { materialsIncomplete: true });
+      expect(result).toMatchObject({ ok: true, tags: ['shape'] });
+      const body = mock.requests[0].body;
+      const messages = body.messages as Array<{ content: Array<Record<string, unknown>> }>;
+      const prompt = String(messages[0].content.at(-1)!.text);
+      expect(prompt).toBe(MODEL_PROMPT + ' ' + MATERIALS_INCOMPLETE_PROMPT);
+      expect(prompt).toMatch(/materialsIncomplete/i);
+      expect(prompt).toMatch(/colours and materials are not shown and must not be tagged/i);
     } finally {
       await mock.close();
     }

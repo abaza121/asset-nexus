@@ -503,9 +503,10 @@ async fn assets_report_origin_and_a_thumbnail_only_when_a_public_route_serves_on
     drop(db);
     let model = fixture.named("model.obj").await;
     let url = format!(
-        "/previews/{}/{}.png",
+        "/previews/{}/{}.png?capture={}",
         id_of(&model),
-        model["revision"].as_str().unwrap()
+        model["revision"].as_str().unwrap(),
+        capture
     );
     assert_eq!(model["thumbnailUrl"], url);
     assert_eq!(fixture.status(&url).await, 200);

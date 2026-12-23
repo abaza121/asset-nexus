@@ -79,35 +79,61 @@ pub fn source_allowed(path: &Path, size: u64, extension: &str) -> bool {
         .is_ok_and(|file| dimensions(&mut BufReader::new(file), size, extension).is_some())
 }
 
-/// Whether the preview route has a capture to serve. Only metadata is read here; the route
-/// verifies the evidence and the source hashes when the image is requested.
-fn preview_exists(app: &App, db: &Connection, asset: &library::Asset) -> ApiResult<bool> {
-    let evidence: Option<(String, Option<i64>)> = db
+/// Latest succeeded model capture with its validated isometric artifact.
+pub(crate) struct PreviewCandidate {
+    pub capture_id: String,
+    pub size: u64,
+}
+
+pub(crate) fn preview_candidate(
+    db: &Connection,
+    asset_id: &str,
+    revision: &str,
+) -> ApiResult<Option<PreviewCandidate>> {
+    let row: Option<(String, Option<i64>)> = db
         .query_row(
-            "SELECT c.id,f.size_bytes FROM captures c LEFT JOIN artifacts f ON f.job_id=c.id AND f.view='isometric' WHERE c.asset_id=?1 AND c.revision=?2 AND c.preset='model-v1' AND c.status='succeeded' ORDER BY c.created_at,c.id LIMIT 1",
-            params![asset.id, asset.revision],
+            "SELECT c.id,f.size_bytes FROM captures c LEFT JOIN artifacts f ON f.job_id=c.id AND f.view='isometric' WHERE c.asset_id=?1 AND c.revision=?2 AND c.preset='model-v1' AND c.status='succeeded' ORDER BY c.created_at DESC,c.id DESC LIMIT 1",
+            params![asset_id, revision],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some((capture_id, Some(size))) = evidence else {
-        return Ok(false);
+    let Some((capture_id, Some(size))) = row else {
+        return Ok(None);
     };
     let Ok(size) = u64::try_from(size) else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(size <= crate::artifacts::MAX_PNG_BYTES as u64
-        && capture::artifact_path(app, &capture_id, "isometric")
-            .is_ok_and(|path| file_has_size(&path, size))
-        && file_has_size(&app.root.join(&asset.relative_path), asset.size_bytes))
+    if size == 0 || size > crate::artifacts::MAX_PNG_BYTES as u64 {
+        return Ok(None);
+    }
+    Ok(Some(PreviewCandidate { capture_id, size }))
 }
 
-/// Sets `thumbnail_url` to an existing public route, or leaves it empty.
+/// Returns the capture identity when the preview route has a capture to serve. Only metadata
+/// is read here; the route verifies the evidence and the source hashes when requested.
+fn preview_exists(app: &App, db: &Connection, asset: &library::Asset) -> ApiResult<Option<String>> {
+    let Some(candidate) = preview_candidate(db, &asset.id, &asset.revision)? else {
+        return Ok(None);
+    };
+    let exists = capture::artifact_path(app, &candidate.capture_id, "isometric")
+        .is_ok_and(|path| file_has_size(&path, candidate.size))
+        && file_has_size(&app.root.join(&asset.relative_path), asset.size_bytes);
+    Ok(exists.then_some(candidate.capture_id))
+}
+
+/// Sets `thumbnail_url` to an existing public route, or leaves it empty. The authenticated asset
+/// API carries the preview capture identity in a query value so clients reload only on change;
+/// the public catalog projection keeps its capture-free URL.
 pub fn attach(app: &App, db: &Connection, asset: &mut library::Asset) -> ApiResult<()> {
     asset.thumbnail_url = if !asset.available {
         None
     } else if asset.asset_type == "model" {
-        preview_exists(app, db, asset)?
-            .then(|| format!("/previews/{}/{}.png", asset.id, asset.revision))
+        preview_exists(app, db, asset)?.map(|capture| {
+            format!(
+                "/previews/{}/{}.png?capture={}",
+                asset.id, asset.revision, capture
+            )
+        })
     } else {
         source_allowed(
             &app.root.join(&asset.relative_path),

@@ -6,25 +6,42 @@ const TYPE_LABELS: Record<Asset['type'], string> = { model: 'Model', image: 'Ima
 
 export function AssetThumbnail({ asset }: { asset: Asset }) {
   const container = useRef<HTMLDivElement>(null);
+  const objectUrlRef = useRef<string | undefined>(undefined);
   const [objectUrl, setObjectUrl] = useState<string | undefined>(undefined);
-  const [failed, setFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | undefined>(undefined);
   const [visible, setVisible] = useState(false);
+  const url = asset.thumbnailUrl;
+
+  const replaceObjectUrl = (next: string | undefined) => {
+    const previous = objectUrlRef.current;
+    objectUrlRef.current = next;
+    setObjectUrl(next);
+    if (previous && previous !== next) URL.revokeObjectURL(previous);
+  };
+
+  useEffect(
+    () => () => {
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = undefined;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
-    setObjectUrl(previous => {
-      if (previous) URL.revokeObjectURL(previous);
-      return undefined;
-    });
-    setFailed(false);
-    if (!asset.thumbnailUrl) {
+    if (!url) {
+      setFailedUrl(undefined);
       setVisible(false);
+      replaceObjectUrl(undefined);
       return;
     }
+    setFailedUrl(undefined);
     if (typeof IntersectionObserver === 'undefined') {
       setVisible(true);
       return;
     }
-    setVisible(false);
+    if (visible) return;
     const element = container.current;
     if (!element) return;
     const observer = new IntersectionObserver(
@@ -38,35 +55,35 @@ export function AssetThumbnail({ asset }: { asset: Asset }) {
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [asset.thumbnailUrl]);
+  }, [url, visible]);
 
   useEffect(() => {
-    if (!asset.thumbnailUrl || !visible || failed) return;
+    if (!url || !visible || failedUrl === url) return;
     const controller = new AbortController();
     let active = true;
-    let created: string | undefined;
     thumbnailLoader
-      .load(asset.thumbnailUrl, controller.signal)
+      .load(url, controller.signal)
       .then(blob => {
         if (!active) return;
-        created = URL.createObjectURL(blob);
-        setObjectUrl(created);
+        // Keep the previous picture visible until the replacement has been fetched.
+        replaceObjectUrl(URL.createObjectURL(blob));
       })
       .catch(() => {
-        if (active && !controller.signal.aborted) setFailed(true);
+        if (active && !controller.signal.aborted) setFailedUrl(url);
       });
     return () => {
       active = false;
       controller.abort();
-      if (created) URL.revokeObjectURL(created);
     };
-  }, [visible, asset.thumbnailUrl, failed]);
+  }, [url, visible, failedUrl]);
 
-  const state = !asset.thumbnailUrl ? 'placeholder' : failed ? 'failed' : objectUrl ? 'loaded' : 'loading';
+  const failed = Boolean(url) && failedUrl === url;
+  const shownUrl = url && objectUrl ? objectUrl : undefined;
+  const state = !url ? 'placeholder' : failed && !objectUrl ? 'failed' : objectUrl ? 'loaded' : 'loading';
   return (
     <div ref={container} className="asset-thumbnail" data-testid="asset-thumbnail" data-state={state} data-placeholder={asset.type}>
-      {objectUrl ? (
-        <img src={objectUrl} alt="" />
+      {shownUrl ? (
+        <img src={shownUrl} alt="" />
       ) : (
         <span className="thumbnail-placeholder" aria-hidden="true">
           {TYPE_LABELS[asset.type]}

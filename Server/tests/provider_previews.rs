@@ -318,3 +318,61 @@ async fn source_and_model_previews_are_current_bounded_and_never_leak_evidence()
     assert_eq!(c.get(&new_preview).send().await.unwrap().status(), 404);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn latest_model_capture_refreshes_preview_bytes() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("model.obj"), b"v 0 0 0").unwrap();
+    let state = t.path().join("state");
+    let admin = create_token(&state, "admin", &t.path().join("admin")).unwrap();
+    let server = RunningServer::start(&root, &state, 0, None).await.unwrap();
+    let store = Store::open(&state).unwrap();
+    let model = asset_nexus_server::library::list(&store, "model", None, 1, 50)
+        .unwrap()
+        .items
+        .remove(0);
+    let old = png(32);
+    let fresh = png(64);
+    let add = |id: &str, bytes: &[u8], created: &str| {
+        let directory = state.join("captures").join(id);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("isometric.png"), bytes).unwrap();
+        let db = store.connect().unwrap();
+        db.execute(
+            "INSERT INTO captures(id,asset_id,revision,preset,requester,status,created_at) VALUES (?1,?2,?3,'model-v1',?4,'succeeded',?5)",
+            params![id, model.id, model.revision, admin, created],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO artifacts VALUES (?1,'isometric',?2,?3)",
+            params![id, digest(bytes), bytes.len() as i64],
+        )
+        .unwrap();
+    };
+    let old_id = uuid::Uuid::new_v4().to_string();
+    let fresh_id = uuid::Uuid::new_v4().to_string();
+    add(&old_id, &old, "2026-01-01T00:00:00Z");
+    add(&fresh_id, &fresh, "2026-01-02T00:00:00Z");
+    let c = reqwest::Client::new();
+    let catalog: serde_json::Value = c
+        .get(format!("{}/catalog.json", server.origin()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let expected_thumbnail = format!("previews/{}/{}.png", model.id, model.revision);
+    assert_eq!(catalog["assets"][0]["thumbnail"], expected_thumbnail);
+    let preview = c
+        .get(format!("{}/{}", server.origin(), expected_thumbnail))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), 200);
+    assert_eq!(preview.headers()["cache-control"], "no-store");
+    assert_eq!(preview.bytes().await.unwrap().as_ref(), fresh.as_slice());
+    server.stop().await;
+}

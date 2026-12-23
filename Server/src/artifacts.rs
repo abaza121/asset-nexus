@@ -16,6 +16,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{io::Write, sync::Arc};
 
+/// Renderer identifier emitted by the Admin viewer for material-aware model captures.
+pub const MODEL_MATERIALS_RENDERER_VERSION: &str = "three-187-materials-v1";
+
+pub fn renderer_supports_model_materials(renderer_version: &str) -> bool {
+    renderer_version == MODEL_MATERIALS_RENDERER_VERSION
+}
+
 pub const MAX_PNG_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_MODEL_EVIDENCE_BYTES: i64 = 8 * 1024 * 1024;
 

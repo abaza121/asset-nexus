@@ -82,7 +82,7 @@ function captureBody(job: { id: string; assetId: string; assetRevision: string; 
             preset: job.preset,
             views: [],
             warnings: [],
-            rendererVersion: 'three-187',
+            rendererVersion: 'three-187-materials-v1',
             browserVersion: 'test',
             capturedAt: '2026-12-23T00:00:00Z',
           }

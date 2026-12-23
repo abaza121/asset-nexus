@@ -12,7 +12,7 @@ import { runAutoTag } from '../tools/auto-tag-core.ts';
 import { createAnthropicModel } from '../tools/anthropic-adapter.ts';
 import { createLmStudioModel } from '../tools/lmstudio-adapter.ts';
 import { AgentClient, waitForCapture } from '../../Server/examples/agent-client.ts';
-import type { ModelFailure, ModelImage, ModelOutcome, ModelSuccess, VisionModel } from '../tools/model.ts';
+import type { ModelContext, ModelFailure, ModelImage, ModelOutcome, ModelSuccess, VisionModel } from '../tools/model.ts';
 
 const DUMMY_SECRET = 'sk-ant-dummy-auto-tag-secret-never-log';
 const ASSET_NAMES = ['auto-a', 'auto-b', 'auto-c', 'auto-d', 'auto-e', 'auto-f', 'auto-g', 'auto-h'];
@@ -185,11 +185,13 @@ function fakeModel(script: ModelOutcome | ((call: number, images: ModelImage[]) 
   let calls = 0;
   let factories = 0;
   const imagesReceived: ModelImage[][] = [];
+  const contexts: (ModelContext | undefined)[] = [];
   const model: VisionModel = {
-    async analyze(images) {
+    async analyze(images, context) {
       const index = calls;
       calls++;
       imagesReceived.push(images);
+      contexts.push(context);
       return typeof script === 'function' ? script(index, images) : script;
     },
   };
@@ -206,6 +208,7 @@ function fakeModel(script: ModelOutcome | ((call: number, images: ModelImage[]) 
       return factories;
     },
     imagesReceived,
+    contexts,
   };
 }
 
@@ -503,6 +506,61 @@ describe('auto-tag tool with a fake model and the real server', () => {
       await browser.close();
     }
   }, 60000);
+
+  it('marks materialsIncomplete in prompt and output and refreshes old state captures without deleting them', async () => {
+    await writeFile(join(service.root, 'auto-missing.obj'), 'o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
+    await writeFile(join(service.root, 'auto-old.obj'), 'o Tri\nv 0 0 0\nv 1 0 1\nv 0 1 0\nf 1 2 3\n');
+    await rescan(service);
+    const all = await adminAssets();
+    const missing = all.find(asset => asset.name === 'auto-missing.obj')!;
+    expect(missing.extension).toBe('obj');
+    const statePath = join(service.directory, 'materials-incomplete-state.json');
+    const fake = fakeModel(success({ tags: ['shape'], description: 'A flat triangle.', model: 'claude-opus-5-6' }));
+    const first = await runCore([missing.id], statePath, fake.createModel);
+    expect(first.result.exitCode).toBe(0);
+    expect(fake.calls).toBe(1);
+    expect(fake.contexts).toEqual([{ materialsIncomplete: true }]);
+    expect(first.output).toMatch(/materialsIncomplete/i);
+    expect(first.output).toMatch(/colours and materials are not shown and must not be tagged/i);
+    const saved = await loadState(statePath, service.origin);
+    const savedEntry = saved.entries[stateKey(missing.id, missing.revision)]!;
+    expect(savedEntry.materialsIncomplete).toBe(true);
+    expect(await pendingSuggestions(missing.id)).toHaveLength(1);
+
+    const oldAsset = all.find(asset => asset.name === 'auto-old.obj')!;
+    const oldCaptureId = await prepareCapture(oldAsset);
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(service.state, 'catalog.sqlite3'));
+    const row = db.prepare('SELECT manifest FROM captures WHERE id = ?').get(oldCaptureId) as { manifest: string };
+    const manifest = JSON.parse(row.manifest) as { rendererVersion: string };
+    manifest.rendererVersion = 'three-187';
+    db.prepare('UPDATE captures SET manifest = ? WHERE id = ?').run(JSON.stringify(manifest), oldCaptureId);
+    db.close();
+    const oldState = await preloadState('old-model-state', oldAsset, oldCaptureId, {
+      validated: { tags: ['old', 'beige'], description: 'Old beige answer.', confidence: 0.8 },
+      model: 'old-model',
+    });
+    const fresh = fakeModel(success({ tags: ['triangle', 'shape'], description: 'Fresh shape answer.', model: 'claude-opus-5-6' }));
+    const refreshed = await runCore([oldAsset.id], oldState, fresh.createModel);
+    expect(refreshed.result.exitCode).toBe(0);
+    expect(fresh.calls).toBe(1);
+    expect(fresh.contexts).toEqual([{ materialsIncomplete: true }]);
+    expect(refreshed.output).toMatch(/outdated renderer three-187/i);
+    expect(refreshed.output).toMatch(/Starting fresh/i);
+    const updated = await loadState(oldState, service.origin);
+    const newEntry = updated.entries[stateKey(oldAsset.id, oldAsset.revision)]!;
+    expect(newEntry.captureId).toBeTruthy();
+    expect(newEntry.captureId).not.toBe(oldCaptureId);
+    const oldSuggestions = await pendingSuggestions(oldAsset.id);
+    expect(oldSuggestions).toHaveLength(1);
+    expect(oldSuggestions[0].captureIds).toEqual([newEntry.captureId]);
+    expect(oldSuggestions[0].tags).toEqual(['triangle', 'shape']);
+    const oldCheck = await jsonFetch<{ status: string }>(service.origin + '/api/v1/captures/' + oldCaptureId, {
+      headers: { Authorization: 'Bearer ' + service.tokens.admin },
+    });
+    expect(oldCheck.status).toBe(200);
+    expect(oldCheck.body.status).toBe('succeeded');
+  }, 120000);
 
   it('dry run and missing consent construct no model, create no capture and write no state', async () => {
     const isolated = await startService();

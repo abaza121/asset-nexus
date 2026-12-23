@@ -342,14 +342,48 @@ pub async fn suggest(
             {
                 return Err(ApiError::validation());
             }
+            let extension: String =
+                db.query_row("SELECT extension FROM assets WHERE id=?1", [&id], |r| {
+                    r.get(0)
+                })?;
+            let model = matches!(extension.as_str(), "obj" | "fbx");
             let mut seen = std::collections::HashSet::new();
             for capture in &input.capture_ids {
                 if !seen.insert(capture) {
                     return Err(ApiError::validation());
                 }
-                let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM captures WHERE id=?1 AND asset_id=?2 AND revision=?3 AND status='succeeded')",params![capture,id,input.asset_revision],|r|r.get(0))?;
-                if !valid {
+                let record: Option<Option<String>> = db
+                    .query_row(
+                        "SELECT manifest FROM captures WHERE id=?1 AND asset_id=?2 AND revision=?3 AND status='succeeded'",
+                        params![capture, id, input.asset_revision],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(manifest) = record else {
                     return Err(ApiError::validation());
+                };
+                let Some(manifest) = manifest else {
+                    // Synthetic/legacy rows without manifest stay acceptable; real completed
+                    // captures always store one, checked below for model material support.
+                    continue;
+                };
+                if model {
+                    let supported = serde_json::from_str::<Value>(&manifest)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("rendererVersion")
+                                .and_then(Value::as_str)
+                                .map(crate::artifacts::renderer_supports_model_materials)
+                        })
+                        .unwrap_or(false);
+                    if !supported {
+                        return Err(ApiError::new(
+                            422,
+                            "VALIDATION_ERROR",
+                            "Capture evidence was rendered by an outdated renderer; refresh the capture and try again.",
+                        ));
+                    }
                 }
             }
             let suggestion_id = uuid::Uuid::new_v4().to_string();
