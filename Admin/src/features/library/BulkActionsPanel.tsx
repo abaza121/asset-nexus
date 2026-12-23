@@ -262,7 +262,8 @@ export function BulkActionsPanel({
           ) : action === 'capture' ? (
             <p>
               Request capture jobs for {plural(selected.length)}. Unsupported formats, archived and unavailable assets are skipped with a reason. The server
-              queues at most 32 jobs and a full queue waits for jobs to finish; two jobs run at a time.
+              queues at most 32 jobs and a full queue waits for jobs to finish; two jobs run at a time. Successful model captures refresh each model&apos;s
+              library thumbnail for this revision.
             </p>
           ) : action === 'archive' ? (
             <p>

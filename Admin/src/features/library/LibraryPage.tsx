@@ -366,7 +366,7 @@ export function LibraryPage({
                         aria-pressed={selected === asset.id}
                         onClick={() => select(asset.id)}
                       >
-                        <AssetThumbnail asset={asset} />
+                        <AssetThumbnail asset={asset} version={library.dataUpdatedAt} />
                         <span className="asset-card-body">
                           <strong>{asset.name}</strong>
                           <small>
@@ -455,7 +455,7 @@ export function LibraryPage({
                   Revision {detail.data.revision}
                 </p>
                 {detail.data.available ? (
-                  <AssetViewer key={detail.data.id + detail.data.revision} assetId={detail.data.id} extension={detail.data.extension} />
+                  <AssetViewer key={detail.data.id + detail.data.revision} assetId={detail.data.id} extension={detail.data.extension} relativePath={detail.data.relativePath} origin={detail.data.origin} />
                 ) : (
                   <p role="status">Asset unavailable. History remains in the catalog.</p>
                 )}

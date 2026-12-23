@@ -4,7 +4,7 @@ import { thumbnailLoader } from './thumbnailLoader';
 
 const TYPE_LABELS: Record<Asset['type'], string> = { model: 'Model', image: 'Image', audio: 'Audio' };
 
-export function AssetThumbnail({ asset }: { asset: Asset }) {
+export function AssetThumbnail({ asset, version = 0 }: { asset: Asset; version?: number }) {
   const container = useRef<HTMLDivElement>(null);
   const [objectUrl, setObjectUrl] = useState<string | undefined>(undefined);
   const [failed, setFailed] = useState(false);
@@ -38,7 +38,7 @@ export function AssetThumbnail({ asset }: { asset: Asset }) {
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [asset.thumbnailUrl]);
+  }, [asset.thumbnailUrl, version]);
 
   useEffect(() => {
     if (!asset.thumbnailUrl || !visible || failed) return;
@@ -60,7 +60,7 @@ export function AssetThumbnail({ asset }: { asset: Asset }) {
       controller.abort();
       if (created) URL.revokeObjectURL(created);
     };
-  }, [visible, asset.thumbnailUrl, failed]);
+  }, [visible, asset.thumbnailUrl, failed, version]);
 
   const state = !asset.thumbnailUrl ? 'placeholder' : failed ? 'failed' : objectUrl ? 'loaded' : 'loading';
   return (

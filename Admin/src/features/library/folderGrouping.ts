@@ -1,3 +1,5 @@
+import { isValidRelativePath, resolveReference, textureReference, tokenize } from '../../lib/objReferences';
+
 export type GroupKind = 'obj' | 'fbx' | 'blend' | 'image' | 'audio';
 export type AssetType = 'model' | 'image' | 'audio';
 
@@ -96,30 +98,6 @@ function isHidden(path: string): boolean {
   return path.split('/').some(segment => segment.startsWith('.'));
 }
 
-function hasControlCharacter(value: string): boolean {
-  for (const ch of value) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (code < 32 || (code >= 127 && code <= 159)) return true;
-  }
-  return false;
-}
-
-function validComponent(part: string): boolean {
-  if (!part || part === '.' || part === '..' || part.endsWith('.') || part.endsWith(' ')) return false;
-  for (const ch of part) {
-    if (hasControlCharacter(ch) || '<>:"|?*'.includes(ch)) return false;
-  }
-  const stem = (part.split('.')[0] ?? part).replace(/ +$/u, '').toUpperCase();
-  if (['CON', 'PRN', 'AUX', 'NUL'].includes(stem)) return false;
-  if ((stem.startsWith('COM') || stem.startsWith('LPT')) && stem.length === 4 && '123456789¹²³'.includes(stem[3])) return false;
-  return true;
-}
-
-function isValidRelativePath(path: string): boolean {
-  if (!path || path.includes('\\') || path.startsWith('/') || hasControlCharacter(path)) return false;
-  return path.split('/').every(validComponent);
-}
-
 function characterCount(value: string): number {
   return [...value].length;
 }
@@ -208,93 +186,6 @@ export function withGroupCompanions(group: FolderGroup, companions: Companion[])
   }
   const nextProblems = uniqueProblems(problems);
   return { ...group, companions: sorted, size, problems: nextProblems, blocked: nextProblems.length > 0 };
-}
-
-function tokenize(text: string): string[] {
-  const output: string[] = [];
-  let token = '';
-  let quoted = false;
-  let started = false;
-  for (const ch of text) {
-    if (ch === '"') {
-      quoted = !quoted;
-      started = true;
-      continue;
-    }
-    if (!quoted && ch === '#') break;
-    if (!quoted && /\s/u.test(ch)) {
-      if (started) {
-        output.push(token);
-        token = '';
-        started = false;
-      }
-    } else {
-      token += ch;
-      started = true;
-    }
-  }
-  if (quoted) throw new Error('Unterminated quoted reference.');
-  if (started) output.push(token);
-  return output;
-}
-
-function parseNumber(value: string): number | undefined {
-  if (!/^[+-]?(?:(?:\d+\.?\d*)|(?:\.\d+))(?:[eE][+-]?\d+)?$/.test(value)) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function textureReference(tokens: string[]): string {
-  let index = 1;
-  while (index < tokens.length && tokens[index].startsWith('-')) {
-    const option = tokens[index];
-    index++;
-    if (option === '-o' || option === '-s' || option === '-t') {
-      let numeric = 0;
-      while (index < tokens.length && numeric < 3) {
-        const value = parseNumber(tokens[index]);
-        if (value === undefined) break;
-        index++;
-        numeric++;
-      }
-      if (numeric === 0) throw new Error('Missing numeric option values: ' + option);
-    } else {
-      const count = option === '-mm' ? 2 : ['-blendu', '-blendv', '-cc', '-clamp', '-imfchan', '-type', '-bm', '-boost', '-texres'].includes(option) ? 1 : 0;
-      if (count === 0 || index + count >= tokens.length) {
-        throw new Error('Unsupported or incomplete texture option: ' + option);
-      }
-      if (['-mm', '-bm', '-boost', '-texres'].includes(option)) {
-        for (const value of tokens.slice(index, index + count)) {
-          if (parseNumber(value) === undefined) throw new Error('Invalid numeric texture option: ' + option);
-        }
-      }
-      index += count;
-    }
-  }
-  if (tokens.length === 0 || index + 1 !== tokens.length || tokens[index] === '') {
-    throw new Error('Ambiguous texture reference.');
-  }
-  return tokens[index];
-}
-
-function resolveReference(reference: string, baseParts: string[]): { relPath: string } | { error: string } {
-  const normalized = reference.replace(/\\/g, '/');
-  if (normalized.trim() === '' || normalized.startsWith('/') || normalized.includes(':')) {
-    return { error: 'Unsafe reference: ' + reference };
-  }
-  const parts = baseParts.slice();
-  for (const part of normalized.split('/')) {
-    if (part === '.') continue;
-    if (part === '..') {
-      if (parts.length === 0) return { error: 'Reference escapes the model directory: ' + reference };
-      parts.pop();
-      continue;
-    }
-    if (!validComponent(part)) return { error: 'Unsafe path component in reference: ' + reference };
-    parts.push(part);
-  }
-  if (parts.length === 0) return { error: 'Invalid reference: ' + reference };
-  return { relPath: parts.join('/') };
 }
 
 interface EntryLookup {

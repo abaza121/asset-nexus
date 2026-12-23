@@ -14,7 +14,7 @@ import Anthropic, {
 } from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import * as z from 'zod/v4';
-import { DEFAULT_MODEL, MODEL_PROMPT, type ModelImage, type ModelOutcome, type VisionModel } from './model.ts';
+import { DEFAULT_MODEL, modelPrompt, type ModelContext, type ModelImage, type ModelOutcome, type VisionModel } from './model.ts';
 
 const outputSchema = z.object({
   tags: z.array(z.string()),
@@ -86,7 +86,7 @@ export function createAnthropicModel(options: AnthropicAdapterOptions = {}): Vis
       await resolveAuth();
       return client.baseURL;
     },
-    async analyze(images: ModelImage[]): Promise<ModelOutcome> {
+    async analyze(images: ModelImage[], context?: ModelContext): Promise<ModelOutcome> {
       try {
         const message = await client.beta.messages.parse({
           model: modelName,
@@ -109,7 +109,7 @@ export function createAnthropicModel(options: AnthropicAdapterOptions = {}): Vis
                     data: Buffer.from(image.bytes).toString('base64'),
                   },
                 })),
-                { type: 'text' as const, text: MODEL_PROMPT },
+                { type: 'text' as const, text: modelPrompt('anthropic', context?.materialsIncomplete === true) },
               ],
             },
           ],

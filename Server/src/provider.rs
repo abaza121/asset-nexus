@@ -9,7 +9,7 @@ use axum::{
     http::{Method, header},
     response::{IntoResponse, Response},
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde_json::json;
 use std::{io::Write, sync::Arc};
 /// The most one catalog response may hold: Unity's JSON limit.
@@ -182,13 +182,11 @@ fn projection_page(app: &App, after: Option<&str>, target: usize) -> ApiResult<V
         if thumbnails::source_allowed(&path, size as u64, &extension) {
             asset["thumbnail"] = json!(format!("files/{id}.{extension}"));
         }
-        if kind == "model" {
-            let capture:Option<String>=tx.query_row("SELECT id FROM captures WHERE asset_id=?1 AND revision=?2 AND preset='model-v1' AND status='succeeded' ORDER BY created_at,id LIMIT 1",params![id,revision],|r|r.get(0)).optional()?;
-            if let Some(capture) = capture
-                && model_preview(app, &capture).is_ok()
-            {
-                asset["thumbnail"] = json!(format!("previews/{id}/{revision}.png"));
-            }
+        if kind == "model"
+            && let Some(candidate) = thumbnails::preview_candidate(&tx, &id, &revision)?
+            && model_preview(app, &candidate.capture_id).is_ok()
+        {
+            asset["thumbnail"] = json!(format!("previews/{id}/{revision}.png"));
         }
         let mut entry = Capped(Vec::new());
         serialize(&mut entry, &asset)?;
@@ -276,13 +274,15 @@ pub async fn preview(
     if hash != expected {
         return Err(ApiError::not_found());
     }
-    let capture:Option<String>=app.store.connect()?.query_row("SELECT id FROM captures WHERE asset_id=?1 AND revision=?2 AND preset='model-v1' AND status='succeeded' ORDER BY created_at,id LIMIT 1",params![asset.id,revision],|r|r.get(0)).optional()?;
-    let bytes = model_preview(&app, &capture.ok_or_else(ApiError::not_found)?)?;
+    let candidate = thumbnails::preview_candidate(&app.store.connect()?, &asset.id, revision)?
+        .ok_or_else(ApiError::not_found)?;
+    let bytes = model_preview(&app, &candidate.capture_id)?;
     let length = bytes.len();
     Ok((
         [
             (header::CONTENT_TYPE, "image/png".to_owned()),
             (header::CONTENT_LENGTH, length.to_string()),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
         ],
         if method == Method::HEAD {
             Vec::new()

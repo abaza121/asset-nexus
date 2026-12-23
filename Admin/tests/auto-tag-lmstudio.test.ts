@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createLmStudioModel, normalizeModelServer } from '../tools/lmstudio-adapter.ts';
-import { formatSuggestionModel, LMSTUDIO_PROMPT } from '../tools/model.ts';
+import { formatSuggestionModel, LMSTUDIO_PROMPT, MATERIALS_INCOMPLETE_PROMPT } from '../tools/model.ts';
 import { validateModelOutput } from '../tools/auto-tag-core.ts';
 
 const ORIGINAL_LM_TOKEN = process.env.LM_API_TOKEN;
@@ -153,6 +153,27 @@ describe('LM Studio adapter', () => {
       expect(messages[0].content[1]).toMatchObject({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + Buffer.from(second).toString('base64') } });
       expect(messages[0].content[2]).toEqual({ type: 'text', text: LMSTUDIO_PROMPT });
       expect(LMSTUDIO_PROMPT.endsWith(' Return 4 to 10 different tags. Never repeat a tag. Tag only what is there, never what is missing. Do not tag the picture itself, such as screenshot, rendered, 3d or background. Then describe the asset in one or two sentences.')).toBe(true);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it('tells the model colours and materials are not shown when materialsIncomplete is set', async () => {
+    const fake = await startFakeLmStudio((recorded, _index, response) => {
+      if (recorded.path === '/v1/chat/completions') {
+        return sendJson(response, 200, completion(JSON.stringify({ tags: ['shape'], description: 'A geometric shape.', confidence: 0.7 })));
+      }
+      return sendJson(response, 404, {});
+    });
+    try {
+      const result = await createLmStudioModel({ baseURL: fake.url, model: 'qwen/qwen3-vl-4b' }).analyze([{ bytes: new Uint8Array([1]) }], { materialsIncomplete: true });
+      expect(result).toMatchObject({ ok: true, tags: ['shape'] });
+      const chat = fake.requests.find(request => request.path === '/v1/chat/completions')!;
+      const messages = chat.body.messages as Array<{ content: Array<Record<string, unknown>> }>;
+      const prompt = messages[0].content.at(-1)!.text as string;
+      expect(prompt).toBe(LMSTUDIO_PROMPT + ' ' + MATERIALS_INCOMPLETE_PROMPT);
+      expect(prompt).toMatch(/materialsIncomplete/i);
+      expect(prompt).toMatch(/colours and materials are not shown and must not be tagged/i);
     } finally {
       await fake.close();
     }

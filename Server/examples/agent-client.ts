@@ -20,6 +20,8 @@ export interface AgentCaptureView {
 
 export interface AgentCaptureManifest {
   views: AgentCaptureView[];
+  rendererVersion?: string;
+  warnings?: string[];
   [key: string]: unknown;
 }
 

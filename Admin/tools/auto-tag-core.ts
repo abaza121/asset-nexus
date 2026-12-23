@@ -3,9 +3,22 @@ import { AgentClient, AgentClientError, asRecord, downloadEvidence, parseAgentAs
 import { normalizeTagList } from '../src/features/library/bulkTags.ts';
 import { loadState, saveState, stateKey, type AutoTagState, type AutoTagStateEntry, type ValidatedTagResult } from './auto-tag-state.ts';
 import { normalizeModelServer } from './lmstudio-adapter.ts';
-import { DEFAULT_DESTINATION, DEFAULT_MODELS, DEFAULT_MODEL_SERVER, formatSuggestionModel, OPUS_RETENTION_MODEL, PROVIDER_LABEL, PROVIDER_LABELS, type ModelImage, type Provider, type VisionModel } from './model.ts';
+import { RENDERER_VERSION } from '../src/viewer/rendererVersion.ts';
+import { DEFAULT_DESTINATION, DEFAULT_MODELS, DEFAULT_MODEL_SERVER, formatSuggestionModel, OPUS_RETENTION_MODEL, PROVIDER_LABEL, PROVIDER_LABELS, type ModelContext, type ModelImage, type Provider, type VisionModel } from './model.ts';
 
 const SUPPORTED = new Set(['obj', 'fbx', 'png', 'jpg', 'jpeg']);
+const MODEL_EXTENSIONS = new Set(['obj', 'fbx']);
+
+export function captureSupportsModelMaterials(job: Pick<AgentCapture, 'manifest'>, extension: string): boolean {
+  if (!MODEL_EXTENSIONS.has(extension.toLowerCase())) return true;
+  const version = job.manifest?.rendererVersion;
+  return typeof version === 'string' && version === RENDERER_VERSION;
+}
+
+export function captureMaterialsIncomplete(job: Pick<AgentCapture, 'manifest'>): boolean {
+  const warnings = job.manifest?.warnings;
+  return Array.isArray(warnings) && warnings.includes('materialsIncomplete');
+}
 
 export interface AutoTagConfig {
   server: string;
@@ -171,6 +184,30 @@ async function selectAssets(
       skipped.push({ name: label, reason: 'The state file already records suggestion ' + existing.suggestionId + ' for this revision.' });
       return false;
     }
+    if (existing && !resetState && existing.captureId && MODEL_EXTENSIONS.has(extension)) {
+      try {
+        const job = parseAgentCapture(await client.request('/api/v1/captures/' + encodeURIComponent(existing.captureId)));
+        if (job.status === 'succeeded' && !captureSupportsModelMaterials(job, extension)) {
+          staleKeys.push(key);
+          resetState = true;
+          output(
+            'Notice: saved capture for ' +
+              label +
+              ' was rendered by outdated renderer ' +
+              (job.manifest?.rendererVersion ?? 'unknown') +
+              ' without current material support; not reusing it. Starting fresh with a new capture for this asset.',
+          );
+        }
+      } catch (error) {
+        if (error instanceof AgentClientError && error.status === 404) {
+          staleKeys.push(key);
+          resetState = true;
+          output('Notice: saved capture for ' + label + ' no longer exists; starting fresh for this asset.');
+        } else {
+          throw error;
+        }
+      }
+    }
     if (existing && !resetState && existing.validated && !existing.suggestionId && existing.captureId) {
       const recordedProvider = existing.provider ?? state.provider ?? 'anthropic';
       const recordedModel = existing.requestedModel ?? existing.model;
@@ -294,12 +331,13 @@ async function submitSuggestion(
 async function analyzeWithSchemaRetry(
   model: VisionModel,
   images: ModelImage[],
+  context: ModelContext,
 ): Promise<{ outcome: Awaited<ReturnType<VisionModel['analyze']>>; inputTokens: number; outputTokens: number }> {
-  let outcome = await model.analyze(images);
+  let outcome = await model.analyze(images, context);
   let inputTokens = outcome.inputTokens ?? 0;
   let outputTokens = outcome.outputTokens ?? 0;
   if (!outcome.ok && (outcome.kind === 'schema_enforcement_failed' || outcome.retryable === true)) {
-    const second = await model.analyze(images);
+    const second = await model.analyze(images, context);
     inputTokens += second.inputTokens ?? 0;
     outputTokens += second.outputTokens ?? 0;
     outcome = second;
@@ -447,6 +485,7 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
         fail(error instanceof Error ? error.message : 'Could not verify the saved result.');
         continue;
       }
+      if (entry.materialsIncomplete) output('Capture warning for ' + item.label + ': materialsIncomplete; colours and materials are not shown and must not be tagged.');
       output('Suggested tags for ' + item.label + ' in ' + elapsedSeconds() + 's (saved answer): ' + entry.validated.tags.join(', '));
       const submission = await submitSuggestion(client, item, entry, formatSuggestionModel(provider, entry.model ?? modelName));
       if (submission.ok) {
@@ -550,6 +589,20 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
       );
       continue;
     }
+    if (!captureSupportsModelMaterials(job, item.asset.extension)) {
+      const outdated = job.manifest?.rendererVersion ?? 'unknown';
+      delete entry.captureId;
+      entry.captureKey = randomUUID();
+      await saveState(config.stateFile, state);
+      fail('capture was rendered by outdated renderer ' + outdated + ' without current material support; update the capture worker and rerun. Nothing was sent.');
+      continue;
+    }
+    const materialsIncomplete = captureMaterialsIncomplete(job);
+    entry.materialsIncomplete = materialsIncomplete;
+    await saveState(config.stateFile, state);
+    if (materialsIncomplete) {
+      output('Capture warning for ' + item.label + ': materialsIncomplete; colours and materials are not shown and must not be tagged.');
+    }
     let images: EvidenceImage[];
     try {
       images = await downloadEvidence(client, job.id, job.manifest);
@@ -560,7 +613,7 @@ export async function runAutoTag(config: AutoTagConfig): Promise<AutoTagResult> 
     if (!model) throw new Error('Model client was not initialised.');
     let result: Awaited<ReturnType<typeof analyzeWithSchemaRetry>>;
     try {
-      result = await analyzeWithSchemaRetry(model, images.map(image => ({ bytes: image.bytes })));
+      result = await analyzeWithSchemaRetry(model, images.map(image => ({ bytes: image.bytes })), { materialsIncomplete });
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Model request failed.');
       continue;

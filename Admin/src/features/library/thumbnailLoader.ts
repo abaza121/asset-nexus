@@ -147,6 +147,7 @@ export const thumbnailLoader = createThumbnailLoader({
   fetchImpl: (input, init) =>
     fetch(input, {
       ...init,
+      cache: 'no-store',
       headers: { ...(init?.headers as Record<string, string> | undefined), 'X-Asset-Nexus-Thumbnail': '1' },
     }),
 });

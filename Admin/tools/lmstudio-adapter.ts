@@ -1,8 +1,9 @@
 import {
   DEFAULT_MODELS,
   DEFAULT_MODEL_SERVER,
-  LMSTUDIO_PROMPT,
+  modelPrompt,
   type ModelAvailability,
+  type ModelContext,
   type ModelFailure,
   type ModelImage,
   type ModelOutcome,
@@ -289,7 +290,7 @@ export function createLmStudioModel(options: LmStudioOptions = {}): VisionModel 
       }
       return { ok: true, availableModels: visionModels, capabilityKnown: listed.capabilityKnown };
     },
-    async analyze(images: ModelImage[]): Promise<ModelOutcome> {
+    async analyze(images: ModelImage[], context?: ModelContext): Promise<ModelOutcome> {
       const body = {
         model: modelName,
         messages: [
@@ -300,7 +301,7 @@ export function createLmStudioModel(options: LmStudioOptions = {}): VisionModel 
                 type: 'image_url',
                 image_url: { url: 'data:image/png;base64,' + Buffer.from(image.bytes).toString('base64') },
               })),
-              { type: 'text', text: LMSTUDIO_PROMPT },
+              { type: 'text', text: modelPrompt('lmstudio', context?.materialsIncomplete === true) },
             ],
           },
         ],
