@@ -56,6 +56,12 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
   }, [selected, detail.data?.id]);
 
   useEffect(() => {
+    if (library.isPending || !library.data) return;
+    const lastPage = Math.max(1, Math.ceil(library.data.totalItems / library.data.pageSize));
+    if (page > lastPage) setPage(lastPage);
+  }, [library.isPending, library.data, page]);
+
+  useEffect(() => {
     if (!pendingFocus || library.isPending || library.isFetching) return;
     const frame = requestAnimationFrame(() => {
       const first = resultsRef.current?.querySelector<HTMLButtonElement>('[data-asset-id]');
@@ -113,10 +119,7 @@ export function LibraryPage({ api, onDirty }: { api: ApiClient; onDirty: (dirty:
 
   function beforeDelete() {
     if (!dirty) return true;
-    if (!confirm('Discard the unsaved draft and permanently delete this asset?')) return false;
-    discardDraft(selected);
-    setDirty(false);
-    return true;
+    return confirm('Discard the unsaved draft and permanently delete this asset?');
   }
 
   function handleDeleted(asset: Asset) {

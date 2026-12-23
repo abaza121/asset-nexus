@@ -57,6 +57,41 @@ async function uploadAsset(request: APIRequestContext, name: string, bytes: Buff
   return await response.json() as AssetItem;
 }
 
+function luminance(rgb: number[]) {
+  const channels = rgb.slice(0, 3).map(value => {
+    const v = value / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+async function expectDangerButton(locator: import('@playwright/test').Locator) {
+  const colors = await locator.evaluate(element => {
+    const alpha = (value: string) => {
+      const parts = (value.match(/[\d.]+/g) ?? []).map(Number);
+      return parts.length > 3 ? parts[3] : 1;
+    };
+    const findBackground = (start: Element | null) => {
+      let node = start;
+      while (node) {
+        const candidate = getComputedStyle(node).backgroundColor;
+        if (alpha(candidate) > 0) return candidate;
+        node = node.parentElement;
+      }
+      return getComputedStyle(document.body).backgroundColor;
+    };
+    const style = getComputedStyle(element);
+    return { color: style.color, background: findBackground(element) };
+  });
+  const foreground = (colors.color.match(/[\d.]+/g) ?? []).map(Number);
+  const background = (colors.background.match(/[\d.]+/g) ?? []).map(Number);
+  const a = luminance(foreground);
+  const b = luminance(background);
+  expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
+  expect(background[0]).toBeGreaterThan(background[1] * 1.5);
+  expect(background[0]).toBeGreaterThan(background[2] * 1.5);
+}
+
 async function getAsset(request: APIRequestContext, id: string) {
   const response = await request.get(service.origin + '/api/v1/assets/' + id, { headers: auth() });
   expect(response.status()).toBe(200);
@@ -108,25 +143,25 @@ test('archives and restores an asset, shows archived time, and disables capture'
 
 test('archived view supports search, type filters and paging', async ({ page, request }) => {
   const picture = await readFile(join(service.root, 'picture.png'));
-  for (let index = 0; index < 51; index++) {
+  for (let index = 0; index < 48; index++) {
     await writeFile(join(service.root, 'copy-' + String(index).padStart(2, '0') + '.png'), picture);
   }
   await rescan(request);
   const active = await listAssets(request);
-  expect(active.totalItems).toBe(54);
+  expect(active.totalItems).toBe(51);
   for (const asset of active.items) await archiveAsset(request, asset.id);
   await connect(page);
   await page.getByRole('button', { name: 'Archived', exact: true }).click();
   const results = page.getByRole('region', { name: 'Library results' });
-  await expect(page.getByText('54 assets', { exact: true })).toBeVisible();
+  await expect(page.getByText('51 assets', { exact: true })).toBeVisible();
   const items = results.getByRole('listitem');
   await expect(items).toHaveCount(50);
-  await expect(page.getByText('Page 1 · 54 assets', { exact: true })).toBeVisible();
+  await expect(page.getByText('Page 1 · 51 assets', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(page.getByText('Page 2 · 54 assets', { exact: true })).toBeVisible();
-  await expect(items).toHaveCount(4);
+  await expect(page.getByText('Page 2 · 51 assets', { exact: true })).toBeVisible();
+  await expect(items).toHaveCount(1);
   await page.getByRole('button', { name: 'Previous', exact: true }).click();
-  await expect(page.getByText('Page 1 · 54 assets', { exact: true })).toBeVisible();
+  await expect(page.getByText('Page 1 · 51 assets', { exact: true })).toBeVisible();
   await page.getByLabel('Search assets', { exact: true }).fill('crate');
   await expect(results.getByRole('button', { name: 'crate.obj', exact: true })).toBeVisible();
   await expect(page.getByText('1 assets', { exact: true })).toBeVisible();
@@ -140,7 +175,13 @@ test('archived view supports search, type filters and paging', async ({ page, re
   await expect(page.getByText('No matching assets.', { exact: true })).toBeVisible();
   await expect(page.getByText('0 assets', { exact: true })).toBeVisible();
   await page.getByLabel('Asset type', { exact: true }).selectOption('');
-  await expect(page.getByText('54 assets', { exact: true })).toBeVisible();
+  await expect(page.getByText('51 assets', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Page 2 · 51 assets', { exact: true })).toBeVisible();
+  await expect(items).toHaveCount(1);
+  await results.locator('.asset-restore-actions button').click();
+  await expect(page.getByText('Page 1 · 50 assets', { exact: true })).toBeVisible();
+  await expect(items).toHaveCount(50);
 });
 
 test('cancels or confirms permanent delete of an archived upload', async ({ page, request }) => {
@@ -158,6 +199,7 @@ test('cancels or confirms permanent delete of an archived upload', async ({ page
   await expect(dialog).toContainText('removable.png');
   await expect(dialog).toContainText(/stored files are removed and cannot be recovered/i);
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expectDangerButton(dialog.getByRole('button', { name: 'Delete permanently', exact: true }));
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(results.getByRole('button', { name: 'removable.png', exact: true })).toBeVisible();
@@ -239,7 +281,9 @@ test('grid is the default, list persists across reload, and unavailable storage 
   await expect(page.getByRole('button', { name: 'Grid', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(results.locator('.asset-grid')).toBeVisible();
   await expect(results.locator('.asset-list')).toHaveCount(0);
-  await expect(results.getByRole('button', { name: 'picture.png', exact: true }).getByTestId('asset-thumbnail')).toHaveAttribute('data-state', 'loaded');
+  const loadedThumbnail = results.getByRole('button', { name: 'picture.png', exact: true }).getByTestId('asset-thumbnail');
+  await expect(loadedThumbnail).toHaveAttribute('data-state', 'loaded');
+  expect(await loadedThumbnail.locator('img').evaluate(element => getComputedStyle(element).objectFit)).toBe('contain');
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await expect(page.getByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(results.locator('.asset-list')).toBeVisible();
@@ -435,6 +479,102 @@ test('handles lifecycle refusals with clear text and reuses the key on busy retr
   expect(keys[5]).not.toBe(keys[4]);
   const gone = await request.get(service.origin + '/api/v1/assets/' + uploaded.id, { headers: auth() });
   expect(gone.status()).toBe(404);
+});
+
+test('archiving the only asset on the last page returns to the previous page', async ({ page, request }) => {
+  const picture = await readFile(join(service.root, 'picture.png'));
+  for (let index = 0; index < 48; index++) {
+    await writeFile(join(service.root, 'copy-' + String(index).padStart(2, '0') + '.png'), picture);
+  }
+  await rescan(request);
+  expect((await listAssets(request)).totalItems).toBe(51);
+  await connect(page);
+  const results = page.getByRole('region', { name: 'Library results' });
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Page 2 · 51 assets', { exact: true })).toBeVisible();
+  await expect(results.getByRole('listitem')).toHaveCount(1);
+  const lastCard = results.locator('.asset-card').first();
+  const name = await lastCard.getAttribute('aria-label');
+  await lastCard.click();
+  await expect(page.getByRole('heading', { name: name!, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Archive asset', exact: true }).click();
+  await expect(page.getByText('Page 1 · 50 assets', { exact: true })).toBeVisible();
+  await expect(results.getByRole('listitem')).toHaveCount(50);
+});
+
+test('deleting the only archived asset on the last page returns to the previous page', async ({ page, request }) => {
+  const picture = await readFile(join(service.root, 'picture.png'));
+  for (let index = 0; index < 47; index++) {
+    await writeFile(join(service.root, 'copy-' + String(index).padStart(2, '0') + '.png'), picture);
+  }
+  await rescan(request);
+  await uploadAsset(request, 'last-upload.png', picture);
+  const active = await listAssets(request);
+  expect(active.totalItems).toBe(51);
+  for (const asset of active.items) await archiveAsset(request, asset.id);
+  await connect(page);
+  await page.getByRole('button', { name: 'Archived', exact: true }).click();
+  const results = page.getByRole('region', { name: 'Library results' });
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Page 2 · 51 assets', { exact: true })).toBeVisible();
+  await expect(results.getByRole('listitem')).toHaveCount(1);
+  await results.getByRole('button', { name: 'last-upload.png', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('Page 1 · 50 assets', { exact: true })).toBeVisible();
+  await expect(results.getByRole('listitem')).toHaveCount(50);
+});
+
+test('keeps the unsaved draft protected when permanent delete fails', async ({ page, request }) => {
+  const bytes = await readFile(join(service.root, 'picture.png'));
+  const uploaded = await uploadAsset(request, 'keep-draft.png', bytes);
+  await archiveAsset(request, uploaded.id);
+  const active = await listAssets(request);
+  const crate = active.items.find(asset => asset.name === 'crate.obj')!;
+  await archiveAsset(request, crate.id);
+  let deleteCalls = 0;
+  await page.route('**/api/v1/assets/' + uploaded.id, async route => {
+    const request = route.request();
+    if (request.method() !== 'DELETE') return route.continue();
+    deleteCalls++;
+    if (deleteCalls === 1) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'BUSY', message: 'Stored files could not be removed.', requestId: '00000000-0000-4000-8000-000000000005' } }),
+      });
+    }
+    return route.continue();
+  });
+  await connect(page);
+  await page.getByRole('button', { name: 'Archived', exact: true }).click();
+  const results = page.getByRole('region', { name: 'Library results' });
+  await results.getByRole('button', { name: 'keep-draft.png', exact: true }).click();
+  await expect(page.getByLabel('Reviewed tags')).toBeVisible();
+  await page.getByLabel('Reviewed tags').fill('failed-delete-draft');
+  await page.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  page.once('dialog', async bounce => { await bounce.accept(); });
+  await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText(/server is busy|in use/i);
+  await expect(page.getByLabel('Reviewed tags')).toHaveValue('failed-delete-draft');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  let selectionPrompt = '';
+  page.once('dialog', async bounce => {
+    selectionPrompt = bounce.message();
+    await bounce.dismiss();
+  });
+  await results.getByRole('button', { name: 'crate.obj', exact: true }).click();
+  await expect.poll(() => selectionPrompt).toContain('Discard the unsaved draft and select another asset?');
+  await expect(page.getByLabel('Reviewed tags')).toHaveValue('failed-delete-draft');
+  await page.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  page.once('dialog', async bounce => { await bounce.accept(); });
+  await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: /Deleted keep-draft\.png permanently\./ })).toBeVisible();
+  expect(deleteCalls).toBe(2);
 });
 
 test('captures A3 screenshots for grid, list, archived view and delete dialog', async ({ page, request }) => {

@@ -193,7 +193,7 @@ export function AssetLifecycleControls({
               >
                 Cancel
               </Button>
-              <Button disabled={deletePending} onClick={() => void confirmDelete()}>
+              <Button className="button-danger-solid" disabled={deletePending} onClick={() => void confirmDelete()}>
                 {deletePending ? 'Deleting…' : 'Delete permanently'}
               </Button>
             </div>
