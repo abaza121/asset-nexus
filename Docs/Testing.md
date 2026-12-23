@@ -74,6 +74,25 @@ The invocation follows [Unity batch test guidance](https://docs.unity3d.com/6000
 
 Record date, exact Editor/Pipeline/CLI versions, resolved Newtonsoft version, fixture IDs, commands, test counts, result/log locations, manual outcomes, failures, and unresolved limitations. For NFR-04 use the 20-run/10,000-file benchmark in [UX research](Research-04-ExplorerUXAndPerformance.md) and record hardware/storage plus cold/warm conditions. Do not substitute network latency for local-search timing or claim an unmeasured performance result.
 
+## Continuous integration
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every push, on pull requests and on manual dispatch, on `windows-2025` runners with Rust `1.100.0`, Node `24.14.1` and npm `11.19.0`. A newer commit on the same branch or pull request cancels the older run. The token is read-only, no secrets are used, and third-party actions are pinned to commit SHAs.
+
+| Job | Runs | Time limit |
+|---|---|---|
+| Server gates | `cargo fmt --check`, then `clippy -D warnings`, `build` and `test` with `--locked` | 30 min |
+| Admin gates | `npm ci --ignore-scripts`, Playwright Chromium install, debug server build, then `typecheck`, `lint`, `build`, `test -- --run`, `test:agent-contract`, `test:capture`, `test:e2e` | 45 min |
+
+The UI build comes before the unit tests on purpose: the agent contract test is part of `test -- --run` and starts the debug server with `Admin/dist`, so a clean checkout needs both builds and Chromium first.
+
+A failed run keeps command logs, and for the Admin job Playwright traces and test output, as artifacts for 7 days. Token files and server state stay in the runner's temporary folder and are not uploaded. Traces and failure logs do record the disposable fixture tokens, so [`.github/scripts/redact-artifacts.py`](../.github/scripts/redact-artifacts.py) overwrites every 64-hex string (tokens and SHA-256 values alike) before the upload. The live job log on GitHub is not rewritten.
+
+**Unity EditMode tests are not run in CI; they remain a local gate** (see [Batch execution](#batch-execution)). Adding them would need:
+
+- A Unity license stored as a repository secret, and a decision on which license terms allow that use.
+- An Editor matching the host version (`6000.6.0f1`, and `6000.0` once the minimum is verified): a container image or a runner with the Editor installed. The current suite has been run only on Windows.
+- Blender 4.2–5.x on the runner, or an explicit decision to leave the real-Blender tests local.
+
 ## Rust service and admin panel checks (2026-12-17)
 
 The optional local Rust service and admin panel have their own locked toolchain and check commands documented in [Server/README.md](../Server/README.md) and [Admin/README.md](../Admin/README.md); final executed gates and counts are recorded in the [implementation record](log-2026-11-15-rust-admin-implementation.md) and local reports under `TestResults/rust-admin/`. Run the Rust gates (`cargo fmt ... --check`, `cargo clippy ... -D warnings`, `cargo build --locked`, `cargo test --locked`) and Admin gates (`npm --prefix Admin run typecheck`, `lint`, `test -- --run`, `build`, `test:capture`, `test:agent-contract`, `test:e2e`) from the workspace root against disposable roots/state; no cloud account or AI vendor is needed. For the Unity host on this GUI machine, full EditMode assembly runs needed `AssetDatabase.DisallowAutoRefresh()` temporarily and restored `AssetDatabase.AllowAutoRefresh()` afterward to avoid the known unrelated `.meta` write race; the batch alternative above remains documented. Platform note: the `#[cfg(unix)]` unreadable-directory test is not compiled/executed on Windows, and this Windows host was the only platform executed.

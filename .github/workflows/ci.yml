@@ -1,0 +1,174 @@
+# Server and Admin gates on Windows. Unity EditMode tests stay a local gate (Docs/Testing.md).
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per event and branch (or pull request): a newer commit cancels the older run.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: 1.100.0
+  NODE_VERSION: 24.14.1
+  NPM_VERSION: 11.19.0
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    # Git Bash with "-eo pipefail", so a failure piped into tee still fails the step. It also keeps
+    # PowerShell 7 module paths away from the Windows PowerShell child that a server test starts.
+    shell: bash
+
+jobs:
+  server:
+    name: Server gates
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version | grep -F "rustc $RUST_VERSION "
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Server/target
+          key: server-${{ runner.os }}-rust-${{ env.RUST_VERSION }}-${{ hashFiles('Server/Cargo.lock') }}
+
+      - name: cargo fmt
+        run: cargo fmt --manifest-path Server/Cargo.toml -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --manifest-path Server/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: cargo build
+        run: cargo build --manifest-path Server/Cargo.toml --locked
+
+      - name: cargo test
+        run: |
+          mkdir -p ci-logs
+          cargo test --manifest-path Server/Cargo.toml --locked 2>&1 | tee ci-logs/server-test.log
+
+      - name: Redact secrets from the test log
+        id: redact
+        if: failure()
+        run: python -I .github/scripts/redact-artifacts.py ci-logs
+
+      - name: Upload test log
+        if: failure() && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-test-results-${{ github.run_attempt }}
+          path: ci-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  admin:
+    name: Admin gates
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustc --version | grep -F "rustc $RUST_VERSION "
+
+      - name: Cache Cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Server/target
+          key: admin-${{ runner.os }}-rust-${{ env.RUST_VERSION }}-${{ hashFiles('Server/Cargo.lock') }}
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: Admin/package-lock.json
+
+      - name: Install npm
+        run: |
+          npm install --global --ignore-scripts "npm@$NPM_VERSION"
+          test "$(node --version)" = "v$NODE_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
+
+      - name: Install Admin dependencies
+        run: npm --prefix Admin ci --ignore-scripts
+
+      - name: Install Playwright Chromium
+        run: npm --prefix Admin exec -- playwright install chromium
+
+      # Unit, contract and browser tests all start the debug server with the built UI,
+      # so both builds come before any test.
+      - name: Build server
+        run: cargo build --manifest-path Server/Cargo.toml --locked
+
+      - name: Typecheck
+        run: npm --prefix Admin run typecheck
+
+      - name: Lint
+        run: npm --prefix Admin run lint
+
+      - name: Build UI
+        run: npm --prefix Admin run build
+
+      - name: Unit tests
+        run: |
+          mkdir -p ci-logs
+          npm --prefix Admin run test -- --run 2>&1 | tee ci-logs/admin-unit.log
+
+      - name: Agent contract test
+        run: npm --prefix Admin run test:agent-contract 2>&1 | tee ci-logs/admin-agent-contract.log
+
+      - name: Capture tests
+        run: npm --prefix Admin run test:capture 2>&1 | tee ci-logs/admin-capture.log
+
+      - name: End-to-end tests
+        run: npm --prefix Admin run test:e2e 2>&1 | tee ci-logs/admin-e2e.log
+
+      # Only logs and Playwright output are uploaded. Token files and server state live in the
+      # runner's temporary folder and are never listed here. Traces and failure logs do record the
+      # fixture tokens in request headers, so they are overwritten first; no redaction, no upload.
+      - name: Redact secrets from test results and traces
+        id: redact
+        if: failure()
+        run: python -I .github/scripts/redact-artifacts.py ci-logs Admin/test-results
+
+      - name: Upload test results and traces
+        if: failure() && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-test-results-${{ github.run_attempt }}
+          path: |
+            ci-logs/
+            Admin/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

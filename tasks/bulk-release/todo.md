@@ -48,8 +48,8 @@ Plan and shared contracts (K1-K3): [plan.md](plan.md). Tick a box only with evid
 ## Lane B: Unity and release
 
 ### B1 Continuous integration
-- [ ] A GitHub Actions workflow runs the Server and Admin gates on Windows for pushes and pull requests, with locked dependencies, pinned toolchains and read-only permissions.
-- [ ] Unity tests are documented as a local gate, with what is needed to add them to CI.
+- [x] A GitHub Actions workflow runs the Server and Admin gates on Windows for pushes and pull requests, with locked dependencies, pinned toolchains and read-only permissions. (`.github/workflows/ci.yml`; actionlint clean and its commands pass in a fresh clone, logs in `TestResults/bulk-release/b1/`; not yet run on GitHub.)
+- [x] Unity tests are documented as a local gate, with what is needed to add them to CI. (`Docs/Testing.md`, Continuous integration.)
 - [ ] A real run on GitHub is green (the coordinator pushes; failures come back to this task).
 
 ### B2 Paged catalog and batch import (Unity)
