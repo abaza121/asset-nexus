@@ -1,29 +1,29 @@
-# Asset Nexus delivery plan
+# Delivery plan
 
-Proposed ordered implementation work, derived from [Requirements](requirements.md), [Architecture](TechnicalArchitecture.md), and the six research notes. No implementation steps below were executed in this documentation session. Existing source for a feature does not mean its acceptance gate passed. No dates, staffing assumptions, or revised hour estimates are committed.
+Updated 2026-12-23. This page lists what is done and what remains open. Commands and latest results are in [Testing](Testing.md); current limits are in [Current state](CurrentState.md). Older dated planning and evidence moved to [DeliveryPlan history](log-2026-12-23-delivery-plan-history.md).
 
-Later implementation progress is recorded in the [selected-asset import session](log-2026-11-14-selected-asset-import.md). It establishes host compilation, deterministic import tests and a local window import smoke check. These are focused portions of D1/D2/D4/D5; the broader provider, recovery, performance and release gates below remain open.
+## Done
 
-| Step | Scope and dependency | Exit evidence | Requirements |
-|---|---|---|---|
-| D1 | Establish host/package baseline first; local reference and metadata are now observed | Verify current absolute local reference/portable setup, record resolved versions, compile without CLI sample, open window, retain stable `.meta` files | FR-01/05/09, NFR-01/02 |
-| D2 | Prove provider contracts after D1 | Add EditMode test assembly, controlled catalog fixtures, same-ID/two-hosted tests, provider error isolation, missing metadata, schema/ID validation; opt-in Poly Haven smoke evidence | FR-01/02/05/08, NFR-03/07 |
-| D3 | Make curation recoverable after D2 | Restart persistence, backup/schema/corrupt-load behavior, interrupted-write tests; clear fetched-result filter scope; identity migration design before algorithm changes | FR-04/10, NFR-05 |
-| D4 | Harden deliberate import after D2; integrate recovery with D3 | Transfer limits/cancel/deadlines, chosen host/origin policy, file/path checks, two imports without overwrite, matching provenance; post-copy failure recovery; unsupported formats remain rejected | FR-06/07, NFR-03/05/07 |
-| D5 | Improve measured explorer UX after core baseline | Missing metadata exposed, fallback previews, stable selection/focus, operation cancellation/lifetime checks, keyboard/theme verification; recorded local-search and memory measurements | FR-02/03/10, NFR-04/06 |
-| D6 | Validate optional CLI after D1/D2; imports depend on D4 | Reproduce/fix installed attribute mismatch, compile imported sample, discover intended command names, JSON contract tests, explicit-authorized import parity; base package still works without Pipeline | FR-09, NFR-01/02 |
-| D7 | Decide release scope after earlier gates | Clean minimum-version install, supported OS/version matrix, package code license/notice decisions, documentation and metadata review, source attribution check, known limitations/recovery guidance | All retained MVP requirements |
+- **Unity package baseline and explorer (D1, D5):** Editor-only package installed in `NexusWorkbench` via portable `file:../../Package`. Search, provider errors, sorting, filters, list/compact views, previews, variants, curation and collections work. Light/Dark themes, narrow layouts and keyboard-only journeys were verified.
+- **Curation recovery (D3):** project-local annotations use schema versions, backup/recovery and corrupt-load handling.
+- **Import V1 (D4):** reviewed single-file and prepared OBJ/FBX bundle imports, remote-off gate, limits, cancellation, unique outputs, per-file provenance and ownership-aware rollback. Batch import handles up to 50 assets through the same service. Optional CLI sample shares the same prepared path.
+- **`.blend` support:** installed Blender 4.2–5.x converts a staged copy to FBX plus textures; original `.blend` stays unchanged. Provenance records conversion details and URP/Lit/Standard binding is supported. Server/Admin index and serve `.blend` with a neutral browser placeholder.
+- **Optional Rust service and React Admin:** loopback-only catalog, uploads, companion bundles, annotations/history, human review, capture jobs/worker, archive/restore/delete, paged `/catalog.json`, grid/list library, bulk add folder, bulk tag/capture/archive and the opt-in AI auto-tag tool (local LM Studio model by default, live run on six sample assets).
+- **CI (B1):** `.github/workflows/ci.yml` runs Server gates, Admin gates and two parallel Playwright browser shards. Shard partition is checked against `playwright test --list`.
+- **Minimum Unity decision (B4):** package minimum is Unity `6000.6`, tested on `6000.6.0f1`. Older versions are unsupported and untested. The former Unity 6000.0 matrix was dropped by user decision, not passed by a test.
+- **End-to-end journey (F1):** disposable Server handover library (206 active assets over two pages) loaded in the real Unity window; dashboard tags visible; three-asset batch import verified OBJ/FBX materials, textures and server SHA-256 provenance; archive/restore visible after Refresh; screenshot inspected; documentation and links updated.
+- **Release decisions applied (F2, 2026-12-23):** package ID `com.sahara.asset-nexus`, name Asset Nexus, namespace/assemblies `Sahara.AssetNexus*`, menu `Window > Asset Nexus`, CLI group `asset_nexus`, MIT license, Windows-only first release tested on Windows 11. Existing project settings, annotations, collections and provenance paths stay unchanged; old-format data loads and saves after the rename.
 
-## Immediate next task
+## Open
 
-D1 now has execution evidence on the current host: the local package compiled without the optional CLI sample, the window opened, and local fixture search/selection/import ran in Unity 6000.6.0f1. The import slice also adds the first deterministic test assembly. Next, extend D2 with controlled provider contract fixtures and diagnostic/identity coverage; import tests do not satisfy those broader provider gates. Preserve concurrent manifest/metadata changes and keep bootstrap side effects separate.
+- **AI auto-tag quality:** try the local model on a larger set of real assets. OBJ material rendering and colour fidelity are implemented (renderer `three-187-materials-v1`); missing materials are marked `materialsIncomplete` and excluded from colour tagging. The Anthropic provider has had no live run.
+- **NFR-04 performance benchmark:** warm local search of 10,000 files and cancellation latency have not been measured; local scans and final import steps can still block.
+- **Unity tests in CI:** optional; needs a licensed Unity runner, matching Editor and Blender installs.
+- **`.meta` write error:** intermittent in asset-writing Unity tests. The probe showed errors only in the normal workspace folder (5 error lines in 3 runs) and none in a short-path temp copy (0 in 3 runs); cause unknown ([probe log](log-2026-12-23-meta-write-probe.md)). When it appears, rerun from a short-path copy outside the workspace.
+- **Not performed:** literal Provider-settings GUI click, live visual `.blend` window inspection.
+- **Deferred beyond V1:** rename/move identity migration, LAN/TLS/cloud or authenticated provider access, general PBR/FBX companion discovery, crash recovery, hard process-memory isolation, archive/executable import, folder watching and persistent local index.
+- **Unity support:** no work is planned for Unity versions older than 6000.6.
 
 ## Scope control
 
-Resolve reliability before adding new providers, grids, dependency import, a database, or team sync. The next external provider should be chosen from user need and official API/use-rights evidence. Card-grid work requires a measured selection benefit. Add a persistent local index if the responsiveness experiment fails rather than assuming the existing result cap bounds scan cost.
-
-The public name, distribution channel, code license, first supported OSes, Unity matrix, and priority of additional providers need product confirmation before D7/public release. These decisions do not block the current documentation or baseline compilation work. The code's `com.example` identity should be revisited as part of a deliberate release migration.
-
-## Handoff record
-
-At each completed slice record changed files, exact versions, verification commands, discovered/test counts, manual checks, unresolved risks, and the next step. If runtime access is unavailable, label the gate unverified. Do not convert skipped/zero tests into a pass or silently remove acceptance targets.
+Resolve reliability before adding providers, broader material conversion, a database or team sync. Add a persistent local index only if the responsiveness benchmark fails. The release identity, MIT license and Windows-only first platform are decided; publishing and distribution remain outside this plan.

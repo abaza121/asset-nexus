@@ -1,0 +1,5 @@
+# Rust build output and local-only state/token files
+/target/
+/state/
+/.local-state/
+*.token

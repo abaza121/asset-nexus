@@ -1,0 +1,4117 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Asset Nexus loopback API",
+    "version": "1.0.0",
+    "description": "One local library. Bind only IPv4 127.0.0.1; exact configured Host/Origin; no CORS. Tokens are operator-created owner-only files. Agents cannot approve drafts, modify human annotations, upload/rescan/archive/delete or read private history. Model/confidence are unverified claims. No automatic external image upload or required inference provider. Agent budgets: 60 metadata and 6 capture requests/minute/principal. JSON 64 KiB, catalog 5 MiB per response (pages end near 4 MiB and link with next), lookup 200 revisions, thumbnail/evidence 2 MiB, asset 150 MiB. Scans 100000 entries/depth 64; uploads 2, file responses 16. Capture queue 32, active 2, lease 30 seconds renewed every 10, total job 60 seconds. Retain receipts/evidence/history; uncertainty never permits repeating an effect."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8787",
+      "description": "Default; use the configured stable loopback port."
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "localBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "admin, agent or capture-worker operator token; capture-page is an ephemeral assigned-job secret."
+      }
+    },
+    "schemas": {
+      "Asset": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "model",
+              "image",
+              "audio"
+            ]
+          },
+          "extension": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "discoveredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Set while the asset is archived."
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "upload",
+              "scan"
+            ],
+            "description": "upload: stored by the server. scan: placed in the library folder by the user."
+          },
+          "thumbnailUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Root-relative public URL of the image itself or of a model capture preview."
+          }
+        },
+        "required": [
+          "id",
+          "relativePath",
+          "name",
+          "type",
+          "extension",
+          "sizeBytes",
+          "revision",
+          "available",
+          "discoveredAt",
+          "updatedAt",
+          "archivedAt",
+          "origin",
+          "thumbnailUrl"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "relativePath": "fixture.obj",
+            "name": "fixture.obj",
+            "type": "model",
+            "extension": "obj",
+            "sizeBytes": 245,
+            "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+            "available": true,
+            "discoveredAt": "2026-11-15T00:00:00Z",
+            "updatedAt": "2026-11-15T00:00:00Z",
+            "archivedAt": null,
+            "origin": "scan",
+            "thumbnailUrl": null
+          }
+        ]
+      },
+      "AssetPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Asset"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalItems": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "totalItems",
+          "generation"
+        ]
+      },
+      "Annotation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "reviewer": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "assetId",
+          "assetRevision",
+          "version",
+          "tags",
+          "description"
+        ]
+      },
+      "Suggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedAnnotationVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "agent": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "reviewer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "captureIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "conflict": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "assetId",
+          "assetRevision",
+          "expectedAnnotationVersion",
+          "agent",
+          "model",
+          "tags",
+          "description",
+          "confidence",
+          "status",
+          "createdAt",
+          "reviewer",
+          "reviewedAt",
+          "captureIds",
+          "stale",
+          "conflict"
+        ]
+      },
+      "SuggestionPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalItems": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "totalItems"
+        ]
+      },
+      "Camera": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "target": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "fov": {
+            "type": "number",
+            "const": 35
+          }
+        },
+        "required": [
+          "position",
+          "target",
+          "fov"
+        ]
+      },
+      "CaptureView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "camera": {
+            "$ref": "#/components/schemas/Camera"
+          }
+        },
+        "required": [
+          "name",
+          "sha256",
+          "camera"
+        ]
+      },
+      "Manifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "views": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaptureView"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rendererVersion": {
+            "type": "string"
+          },
+          "browserVersion": {
+            "type": "string"
+          },
+          "capturedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "assetId",
+          "assetRevision",
+          "preset",
+          "views",
+          "warnings",
+          "rendererVersion",
+          "browserVersion",
+          "capturedAt"
+        ]
+      },
+      "CaptureJob": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "canceled"
+            ]
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Manifest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requester": {
+            "type": "string"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statusUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "assetId",
+          "assetRevision",
+          "preset",
+          "status",
+          "errorCode",
+          "manifest",
+          "requester",
+          "worker",
+          "statusUrl"
+        ]
+      },
+      "WorkerClaim": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaptureJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job"
+        ]
+      },
+      "WorkerInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/CaptureJob"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/Asset"
+          }
+        },
+        "required": [
+          "job",
+          "asset"
+        ]
+      },
+      "RescanCreated": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "canceled"
+            ]
+          },
+          "statusUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "statusUrl"
+        ]
+      },
+      "RescanStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "canceled"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "count",
+          "errorCode"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "requestId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "requestId"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Empty": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "EditAnnotation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "assetRevision",
+          "expectedVersion",
+          "tags",
+          "description"
+        ]
+      },
+      "CaptureRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "model-v1",
+              "image-v1"
+            ]
+          }
+        },
+        "required": [
+          "assetRevision",
+          "preset"
+        ],
+        "examples": [
+          {
+            "assetRevision": "0000000000000000000000000000000000000000000000000000000000000000",
+            "preset": "model-v1"
+          }
+        ]
+      },
+      "ClaimRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scopeDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "scopeDigest"
+        ]
+      },
+      "Suggest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedAnnotationVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "captureIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "assetRevision",
+          "expectedAnnotationVersion",
+          "captureIds",
+          "model",
+          "tags",
+          "description"
+        ],
+        "examples": [
+          {
+            "assetRevision": "0000000000000000000000000000000000000000000000000000000000000000",
+            "expectedAnnotationVersion": 0,
+            "captureIds": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "model": "deterministic supplied tags; no inference",
+            "tags": [
+              "crate"
+            ],
+            "description": "Supplied test output."
+          }
+        ]
+      },
+      "Review": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "decision": {
+                "const": "accept",
+                "type": "string"
+              },
+              "assetRevision": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "expectedAnnotationVersion": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tags": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "decision",
+              "assetRevision",
+              "expectedAnnotationVersion",
+              "tags",
+              "description"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "decision": {
+                "const": "reject",
+                "type": "string"
+              },
+              "assetRevision": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "expectedAnnotationVersion": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "decision",
+              "assetRevision",
+              "expectedAnnotationVersion"
+            ]
+          }
+        ]
+      },
+      "Completion": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "succeeded",
+                "type": "string"
+              },
+              "manifest": {
+                "$ref": "#/components/schemas/Manifest"
+              }
+            },
+            "required": [
+              "status",
+              "manifest"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "const": "failed",
+                "type": "string"
+              },
+              "errorCode": {
+                "type": "string",
+                "const": "RENDER_FAILED"
+              }
+            },
+            "required": [
+              "status",
+              "errorCode"
+            ]
+          }
+        ]
+      },
+      "HistoryEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "oldValue": {},
+          "newValue": {},
+          "suggestionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "actor",
+          "oldValue",
+          "newValue",
+          "suggestionId",
+          "createdAt"
+        ]
+      },
+      "HistoryPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEvent"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalItems": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "pageSize",
+          "totalItems"
+        ]
+      },
+      "Upload": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One original asset file plus optional flat companion parts for obj/fbx/blend primary files. Companion files must use png/jpg/jpeg/tga; mtl is allowed only with an obj primary. Original .blend bytes are stored unchanged and never converted by the server.",
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The original asset file (for example .blend), stored unchanged."
+          },
+          "companion": {
+            "type": "array",
+            "maxItems": 63,
+            "description": "Optional companion files (png/jpg/jpeg/tga for obj/fbx/blend; mtl only for obj).",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "CatalogDependency": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "url",
+          "sizeBytes"
+        ]
+      },
+      "CatalogDownload": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "const": "original"
+          },
+          "format": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "dependencies": {
+            "type": "array",
+            "maxItems": 63,
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CatalogDependency"
+                },
+                {
+                  "type": "string",
+                  "const": "unverified-companions"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "format",
+          "url",
+          "sizeBytes"
+        ]
+      },
+      "CatalogAsset": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string",
+            "const": "unknown"
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "thumbnail": {
+            "type": "string"
+          },
+          "downloads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogDownload"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type",
+          "license",
+          "tags",
+          "description",
+          "downloads"
+        ]
+      },
+      "Catalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "catalogId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogAsset"
+            }
+          },
+          "next": {
+            "type": "string",
+            "description": "Relative link to the following page, such as catalog.json?after={assetId}. Absent on the last page."
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "name",
+          "catalogId",
+          "assets"
+        ]
+      },
+      "LookupRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revisions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "required": [
+          "revisions"
+        ]
+      },
+      "LookupAsset": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "archived"
+        ]
+      },
+      "LookupMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupAsset"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "assets"
+        ]
+      },
+      "LookupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupMatch"
+            }
+          }
+        },
+        "required": [
+          "matches"
+        ]
+      },
+      "DeletedAsset": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "deletedAt"
+        ]
+      }
+    }
+  },
+  "paths": {
+    "/api/v1/assets": {
+      "get": {
+        "operationId": "operation1",
+        "summary": "GET /api/v1/assets",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "model",
+                "image",
+                "audio"
+              ]
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "Agents always receive exclude.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exclude",
+                "only"
+              ],
+              "default": "exclude"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "operation2",
+        "summary": "POST /api/v1/assets",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "Exactly one file part; optional companion parts (up to 63, only with an obj/fbx/blend primary) form one bundle. Companion extensions are png/jpg/jpeg/tga for obj/fbx/blend primaries and mtl only for obj primaries. 150 MiB aggregate across primary and companions / 150 MiB + 64 KiB body. The original primary bytes are stored unchanged at uploads/{id}.{extension} and served from /files/{id}.{extension} (including .blend).",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Upload"
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation28",
+        "summary": "HEAD /api/v1/assets",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "model",
+                "image",
+                "audio"
+              ]
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "description": "Agents always receive exclude.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exclude",
+                "only"
+              ],
+              "default": "exclude"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}": {
+      "get": {
+        "operationId": "operation3",
+        "summary": "GET /api/v1/assets/{id}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation29",
+        "summary": "HEAD /api/v1/assets/{id}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "operation49",
+        "summary": "DELETE /api/v1/assets/{id}",
+        "description": "Roles: admin. Permanently removes the stored file and companions of an archived upload and keeps its history. An interrupted delete resumes on retry or restart; 503 BUSY means a file could not be removed yet. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedAsset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / NOT_ARCHIVED / NOT_DELETABLE; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rescans": {
+      "post": {
+        "operationId": "operation4",
+        "summary": "POST /api/v1/rescans",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RescanCreated"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rescans/{id}": {
+      "get": {
+        "operationId": "operation5",
+        "summary": "GET /api/v1/rescans/{id}",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RescanStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation30",
+        "summary": "HEAD /api/v1/rescans/{id}",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RescanStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}/annotations": {
+      "get": {
+        "operationId": "operation6",
+        "summary": "GET /api/v1/assets/{id}/annotations",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Annotation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "operation7",
+        "summary": "PATCH /api/v1/assets/{id}/annotations",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Annotation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditAnnotation"
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation31",
+        "summary": "HEAD /api/v1/assets/{id}/annotations",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Annotation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}/history": {
+      "get": {
+        "operationId": "operation8",
+        "summary": "GET /api/v1/assets/{id}/history",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation32",
+        "summary": "HEAD /api/v1/assets/{id}/history",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}/suggestions": {
+      "post": {
+        "operationId": "operation9",
+        "summary": "POST /api/v1/assets/{id}/suggestions",
+        "description": "Roles: agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "agent"
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / ARCHIVED; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Suggest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/suggestions": {
+      "get": {
+        "operationId": "operation10",
+        "summary": "GET /api/v1/suggestions",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "accepted",
+                "rejected"
+              ]
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation33",
+        "summary": "HEAD /api/v1/suggestions",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "accepted",
+                "rejected"
+              ]
+            }
+          },
+          {
+            "name": "assetId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/suggestions/{id}": {
+      "get": {
+        "operationId": "operation11",
+        "summary": "GET /api/v1/suggestions/{id}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation34",
+        "summary": "HEAD /api/v1/suggestions/{id}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/suggestions/{id}/review": {
+      "post": {
+        "operationId": "operation12",
+        "summary": "POST /api/v1/suggestions/{id}/review",
+        "description": "Roles: admin. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestion"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Review"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}/captures": {
+      "post": {
+        "operationId": "operation13",
+        "summary": "POST /api/v1/assets/{id}/captures",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / ARCHIVED; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/captures/{id}": {
+      "get": {
+        "operationId": "operation14",
+        "summary": "GET /api/v1/captures/{id}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation35",
+        "summary": "HEAD /api/v1/captures/{id}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/captures/{id}/cancel": {
+      "post": {
+        "operationId": "operation15",
+        "summary": "POST /api/v1/captures/{id}/cancel",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/captures/{id}/images/{name}": {
+      "get": {
+        "operationId": "operation16",
+        "summary": "GET /api/v1/captures/{id}/images/{name}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation36",
+        "summary": "HEAD /api/v1/captures/{id}/images/{name}",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/worker/claims": {
+      "post": {
+        "operationId": "operation17",
+        "summary": "POST /api/v1/worker/claims",
+        "description": "Roles: capture-worker. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-worker"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerClaim"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/worker/jobs/{id}": {
+      "get": {
+        "operationId": "operation18",
+        "summary": "GET /api/v1/worker/jobs/{id}",
+        "description": "Roles: capture-worker, capture-page. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-worker",
+          "capture-page"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation37",
+        "summary": "HEAD /api/v1/worker/jobs/{id}",
+        "description": "Roles: capture-worker, capture-page. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-worker",
+          "capture-page"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/worker/jobs/{id}/heartbeat": {
+      "post": {
+        "operationId": "operation19",
+        "summary": "POST /api/v1/worker/jobs/{id}/heartbeat",
+        "description": "Roles: capture-worker. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-worker"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/worker/jobs/{id}/artifacts/{view}": {
+      "post": {
+        "operationId": "operation20",
+        "summary": "POST /api/v1/worker/jobs/{id}/artifacts/{view}",
+        "description": "Roles: capture-worker. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-worker"
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "view": {
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "view",
+                    "sha256",
+                    "sizeBytes"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "Assigned expected view; valid 1024-square PNG, counted maximum 2 MiB.",
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/worker/jobs/{id}/complete": {
+      "post": {
+        "operationId": "operation21",
+        "summary": "POST /api/v1/worker/jobs/{id}/complete",
+        "description": "Roles: capture-worker. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-worker"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Completion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "operation22",
+        "summary": "GET /api/v1/openapi.json",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation38",
+        "summary": "HEAD /api/v1/openapi.json",
+        "description": "Roles: admin, agent. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [],
+        "x-roles": [
+          "admin",
+          "agent"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/catalog.json": {
+      "get": {
+        "operationId": "operation23",
+        "summary": "GET /catalog.json",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. Lists available, unarchived assets in ID order, one page per response.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Asset ID taken from a next link.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation39",
+        "summary": "HEAD /catalog.json",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body. Lists available, unarchived assets in ID order, one page per response.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Asset ID taken from a next link.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/{name}": {
+      "get": {
+        "operationId": "operation24",
+        "summary": "GET /files/{name}",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation40",
+        "summary": "HEAD /files/{name}",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/{id}/companions": {
+      "get": {
+        "operationId": "operation46",
+        "summary": "GET /files/{id}/companions",
+        "description": "Roles: public loopback. Lists stored uploaded bundle companions sorted by path, otherwise resolved scanned OBJ companions, otherwise an empty list. Rejects invalid, missing or unavailable assets. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "sizeBytes": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "url",
+                          "sizeBytes"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/{id}/companions/{*path}": {
+      "get": {
+        "operationId": "operation44",
+        "summary": "GET /files/{id}/companions/{*path}",
+        "description": "Roles: public loopback. Serves a stored uploaded bundle companion (MTL or texture) under the hidden companion directory for the asset, falling back to a resolved OBJ companion under the indexed asset's directory. Rejects traversal, unlisted, missing and unavailable entries. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/x-tga": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation45",
+        "summary": "HEAD /files/{id}/companions/{*path}",
+        "description": "Roles: public loopback. Serves a stored uploaded bundle companion (MTL or texture) under the hidden companion directory for the asset, falling back to a resolved OBJ companion under the indexed asset's directory. Rejects traversal, unlisted, missing and unavailable entries. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/x-tga": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/previews/{id}/{name}": {
+      "get": {
+        "operationId": "operation25",
+        "summary": "GET /previews/{id}/{name}",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation41",
+        "summary": "HEAD /previews/{id}/{name}",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body. Archived assets stay readable for preview; a permanently deleted asset returns 404.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/capture/{id}": {
+      "get": {
+        "operationId": "operation26",
+        "summary": "GET /capture/{id}",
+        "description": "Roles: capture-page. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-page"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "operation42",
+        "summary": "HEAD /capture/{id}",
+        "description": "Roles: capture-page. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [
+          "capture-page"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/{path}": {
+      "get": {
+        "operationId": "operation27",
+        "summary": "GET /admin/{path}",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-fallback": true
+      },
+      "head": {
+        "operationId": "operation43",
+        "summary": "HEAD /admin/{path}",
+        "description": "Roles: public loopback. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service. No response body.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-fallback": true
+      }
+    },
+    "/api/v1/assets/{id}/archive": {
+      "post": {
+        "operationId": "operation47",
+        "summary": "POST /api/v1/assets/{id}/archive",
+        "description": "Roles: admin. Hides the asset from lists and the catalog; keeps annotations and history. Repeating it succeeds without a change. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/{id}/restore": {
+      "post": {
+        "operationId": "operation48",
+        "summary": "POST /api/v1/assets/{id}/restore",
+        "description": "Roles: admin. Returns an archived asset to lists and the catalog. Repeating it succeeds without a change. Mutation retries retain the original key; conflicts do not overwrite newer edits. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[ -~]+$"
+            }
+          }
+        ],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS / DELETE_PENDING; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/assets/lookup": {
+      "post": {
+        "operationId": "operation50",
+        "summary": "POST /api/v1/assets/lookup",
+        "description": "Roles: admin. Read only, so it takes no Idempotency-Key. Finds present assets whose primary file has one of the SHA-256 revisions; matches follow the request order. Native clients may omit Origin. Browser API Origin and Host must match the configured loopback service.",
+        "security": [
+          {
+            "localBearer": []
+          }
+        ],
+        "parameters": [],
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookupResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 BAD_REQUEST; 401 UNAUTHORIZED; 403 FORBIDDEN; 404 NOT_FOUND; 405 METHOD_NOT_ALLOWED (Allow); 409 REVISION_CONFLICT / IDEMPOTENCY_CONFLICT / IN_PROGRESS; 413 TOO_LARGE; 415 UNSUPPORTED_MEDIA_TYPE; 422 VALIDATION_ERROR / UNSUPPORTED_CAPTURE; 429 RATE_LIMITED (Retry-After); 503 BUSY / WORKER_UNAVAILABLE / CATALOG_TOO_LARGE; 500 INTERNAL_ERROR. Errors never contain raw SQL, tokens or absolute paths.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "64 KiB JSON limit; unknown fields rejected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupRequest"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

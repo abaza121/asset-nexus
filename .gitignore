@@ -40,3 +40,17 @@
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Optional local Rust/admin service state, credentials, builds and evidence
+/.local/
+/Admin/node_modules/
+/Admin/dist/
+/Admin/test-results/
+/Admin/playwright-report/
+
+# Local Orca orchestration state
+/.orca/
+
+# Imported catalog output and local evidence in the Unity host
+/NexusWorkbench/Assets/ImportedCatalog/*
+/NexusWorkbench/TestResults/*.json

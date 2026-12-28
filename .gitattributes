@@ -1,0 +1,8 @@
+# Store and check out text with LF so fixtures, hashes and generated files match on every machine
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.fbx binary
+*.blend binary
+*.tga binary

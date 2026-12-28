@@ -11,11 +11,11 @@ Proposed direction, 2026-11-14. Inputs: [Mission and vision](MissionVision.md) a
 | Catalog Dock | Suggests a practical Editor workspace | Less explicit about game assets; availability unknown |
 | Source Shelf | Connects provenance and collections | Can sound like a general document tool; availability unknown |
 
-**Selected working name: Asset Nexus**, chosen for continuity with the existing folder and the multi-provider concept. This is a provisional documentation decision, not user approval of a public name. Keep existing `Asset Explorer MVP`, `com.example.asset-explorer`, `Example.AssetExplorer`, menu path, storage paths, and CLI group until a separately planned migration.
+**Selected name: Asset Nexus**, chosen for continuity with the existing folder and the multi-provider concept. The user confirmed it on 2026-12-23 as package `com.sahara.asset-nexus` with namespace `Sahara.AssetNexus`, MIT license and Windows-only first release; see the [release migration record](log-2026-12-23-f2-release-decisions-and-migration.md). Storage paths stay unchanged.
 
 ## Naming constraints
 
-Use a pronounceable, compact name that works in a Unity window title and documentation. Avoid implying ownership or endorsement by Unity, Poly Haven, or future providers. Do not promise every format/provider can be imported. Before public use, check relevant trademarks, package identifiers, repositories, domains, and product listings; no clearance or availability claim is made here. The code license and distribution model also remain undecided.
+Use a pronounceable, compact name that works in a Unity window title and documentation. Avoid implying ownership or endorsement by Unity, Poly Haven, or future providers. Do not promise every format/provider can be imported. Trademark, domain and listing clearance has not been verified here. The code license is MIT and the first release is Windows only; publishing and distribution are not set up.
 
 ## Palette-generation prompt
 

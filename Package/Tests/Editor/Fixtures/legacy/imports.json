@@ -1,0 +1,22 @@
+[
+  {
+    "GlobalId": "hosted-123456789abc:legacy-1",
+    "VariantId": "original",
+    "AssetPath": "Assets/ImportedCatalog/legacy.obj",
+    "SourceUrl": "http://127.0.0.1:55555/files/legacy.obj",
+    "License": "CC0-1.0",
+    "Sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ImportedUtc": "2026-12-01T10:01:00.0000000Z",
+    "JobId": "legacy-job",
+    "Files": [
+      {
+        "RelativePath": "legacy.obj",
+        "AssetPath": "Assets/ImportedCatalog/legacy.obj",
+        "Source": "http://127.0.0.1:55555/files/legacy.obj",
+        "SizeBytes": 42,
+        "Sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "Md5": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  }
+]

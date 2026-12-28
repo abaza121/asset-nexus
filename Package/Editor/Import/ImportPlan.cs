@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     public sealed class PlannedFile
     {
@@ -42,8 +42,8 @@ namespace Example.AssetExplorer
             if (variant.Dependencies != null) input.AddRange(variant.Dependencies);
             bool bundle = input.Count > 1;
             string primaryExtension = Path.GetExtension(primary.RelativePath ?? "");
-            if (bundle && !string.Equals(primaryExtension, ".obj", StringComparison.OrdinalIgnoreCase) && !string.Equals(primaryExtension, ".fbx", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Only OBJ and FBX models can have companions.");
+            if (bundle && !string.Equals(primaryExtension, ".obj", StringComparison.OrdinalIgnoreCase) && !string.Equals(primaryExtension, ".fbx", StringComparison.OrdinalIgnoreCase) && !string.Equals(primaryExtension, ".blend", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Only OBJ, FBX and BLEND models can have companions.");
             var output = new List<PlannedFile>();
             long declared = 0;
             foreach (var file in input)
@@ -51,6 +51,7 @@ namespace Example.AssetExplorer
                 if (file == null) throw new ArgumentException("Missing file declaration.");
                 ImportPathPolicy.Validate(file.RelativePath);
                 if (string.IsNullOrWhiteSpace(file.LocalPath) == string.IsNullOrWhiteSpace(file.DownloadUrl)) throw new ArgumentException("Each file requires exactly one source.");
+                if (!string.IsNullOrWhiteSpace(file.DownloadUrl)) CatalogClient.ValidateUrl(file.DownloadUrl);
                 if (file.SizeBytes < 0) throw new ArgumentException("Negative file size.");
                 bool duplicate = false;
                 foreach (var existing in output)
@@ -67,7 +68,7 @@ namespace Example.AssetExplorer
                 string ext = Path.GetExtension(file.RelativePath).ToLowerInvariant();
                 if (output.Count == 0)
                 {
-                    if (Array.IndexOf(new[] { ".obj", ".fbx", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg" }, ext) < 0) throw new ArgumentException("Unsupported primary file.");
+                    if (Array.IndexOf(new[] { ".obj", ".fbx", ".blend", ".png", ".jpg", ".jpeg", ".tga", ".wav", ".mp3", ".ogg" }, ext) < 0) throw new ArgumentException("Unsupported primary file.");
                 }
                 else if ((ext != ".mtl" || !string.Equals(Path.GetExtension(primary.RelativePath), ".obj", StringComparison.OrdinalIgnoreCase)) && Array.IndexOf(new[] { ".png", ".jpg", ".jpeg", ".tga" }, ext) < 0) throw new ArgumentException("Unsupported companion file.");
                 if (bundle && file.SizeBytes.HasValue)

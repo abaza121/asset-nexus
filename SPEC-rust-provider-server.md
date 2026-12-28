@@ -8,7 +8,7 @@ Date: 2026-11-14.
 
 ## Objective and confirmed intent
 
-Introduce an optional Rust process that scans a local asset folder and exposes its assets to the existing Unity Asset Explorer. The user confirmed automatic folder scanning and access from this computer only through loopback HTTP. This extends [requirements](Docs/requirements.md), especially FR-01/02/03/05/06/07, and the [architecture](Docs/TechnicalArchitecture.md). The Unity package remains usable without running the server.
+Introduce an optional Rust process that scans a local asset folder and exposes its assets to Asset Nexus in Unity. The user confirmed automatic folder scanning and access from this computer only through loopback HTTP. This extends [requirements](Docs/requirements.md), especially FR-01/02/03/05/06/07, and the [architecture](Docs/TechnicalArchitecture.md). The Unity package remains usable without running the server.
 
 Treat this as one provider-serving capability: scanning and HTTP delivery produce the existing hosted catalog contract for its existing consumer. No new Unity adapter, account system, or catalog management application is proposed.
 
@@ -24,7 +24,7 @@ Treat this as one provider-serving capability: scanning and HTTP delivery produc
 ## Proposed user journey
 
 1. Run the Rust executable with an explicit asset root. It scans the root once before listening and reports a file count and catalog URL.
-2. Enter `http://127.0.0.1:8787/catalog.json` in Asset Explorer's **Provider settings > Hosted URLs**, then click **Apply provider settings**.
+2. Enter `http://127.0.0.1:8787/catalog.json` in Asset Nexus's **Provider settings > Hosted URLs**, then click **Apply provider settings**.
 3. Search and inspect the generated provider, and preview supported images without importing files.
 4. Deliberately enable remote imports and import an eligible standalone image/audio variant through the existing import service. Loopback downloads still count as remote imports.
 5. Restart the server after adding, removing, or renaming files; reapply provider settings to discard the Unity provider cache. Ordinary Search may retain cached metadata for five minutes.

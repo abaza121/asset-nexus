@@ -1,361 +1,335 @@
-# Dependency-aware import tasks
+# Task Checklist: `.blend` Model Support and Correct Unity Export
 
-Source: [V1 delta spec](../SPEC-dependency-aware-imports.md). Design/order: [plan.md](plan.md).
+Source: [plan.md](plan.md). Track task completion and verification evidence here. All tasks are unchecked; no implementation or verification has been executed for this plan yet.
 
-Status: all implementation work is pending. No code or runtime verification is completed by this planning turn. The task list target is this file; no external tracker was designated.
+## Phase 1: Blender Toolchain & `.blend` Planning
 
-For each task, **C** means the compile sequence in the plan. After every listed async test command, poll `unity command test status --format json` to a nonzero completed result. Test fixture names below are planned names, not tests that already exist. Run commands from `NexusWorkbench/`. Intentional file counts exclude Editor-generated metadata, which must still be retained/reported.
+### Task B01: Blender toolchain locator, settings/UI, and safe process execution
 
-## Task T01: Prove native material binding
-
-- [ ] Complete T01.
-
-Partial evidence (2026-11-15): `unity command script run --file ../TestResults/ProbeMaterialBinding.cs --entry ProbeMaterialBinding.Run --format json` returned an OBJ renderer material using `Universal Render Pipeline/Lit` and the bundle's `diffuse.png`, with a same-named texture in an unrelated sibling directory. Unity 6000.6.0f1, URP 17.6.0, Pipeline 1.0.0; importer reported `ImportViaMaterialDescription` and `InPrefab`. The owned Assets probe directory was absent after cleanup. `unity command console status --format json` reported zero current errors and four warnings. Probe source: [ProbeMaterialBinding.cs](../TestResults/ProbeMaterialBinding.cs). No EditMode tests were run.
-
-Additional partial evidence: generated the self-authored FBX using `& 'C:\Program Files\Blender Foundation\Blender 5.0\blender.exe' --background --factory-startup --python 'C:\Unity Projects\asset-nexus\TestResults\GenerateBindingFbx.py'` (exit 0). Re-running the probe returned FBX `ImportViaMaterialDescription`, `Universal Render Pipeline/Lit`, and the bundle `diffuse.png` with the sibling same-name texture present. See [fixture notes](../TestResults/fixtures/README.md). A rendered surface and robust isolation across import order/bundles remain unverified; T01 remains open.
-
-Further probe run: the same command imported a second OBJ and FBX bundle with a different same-named texture, then force-reimported the first bundle. Both model types in both bundles referenced their own `diffuse.png`. An attempted `AssetPreview.GetAssetPreview` returned null and produced no image, so visual rendering remains unverified. This does not establish isolation for every import order or path layout. T01 remains open.
-
-Fresh pre-implementation baseline: `unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json`, followed by `unity command test status --format json`, completed with 14 passed, 0 failed, 0 skipped and 0 inconclusive. This is not final feature acceptance.
-
-**Description:** Build an isolated, reviewable native-import probe for a self-authored OBJ/MTL/texture set and a minimal FBX with a texture reference. Establish a feasible bundle-local configuration in the current URP host before implementing publication.
+**Description:** Add a configurable Blender executable setting and a version-aware toolchain/process runner that Asset Explorer can use for read-only inspection and conversion. Auto-detect Blender when no explicit path is configured, parse `--version`, reject unsupported versions with actionable text, and launch Blender with safe arguments, isolated user directories, bounded output, timeout, and cancellation.
 
 **Acceptance criteria:**
-- [ ] Both models reference the intended imported diffuse texture with a supported basic material; an unrelated same-basename texture cannot be selected.
-- [ ] Record exact importer settings, Unity/pipeline versions and the visual result; if the spec cannot be met, retain the failure and resolve scope before continuing to T07.
-- [ ] Fixtures have authorship/provenance notes and owned disposable outputs are cleaned without touching project curation.
+- [x] `ExplorerSettings` adds a backward-compatible optional `BlenderExecutablePath` (blank = auto-detect); Provider settings exposes the path and detected-version/block status without changing existing settings/remote-import behavior.
+- [x] `BlenderToolchain` resolves configured or auto-detected Blender, parses `--version`, accepts the documented supported range (initially 4.2+ through tested 5.x; exact executed versions recorded), and returns an actionable block reason when missing or unsupported.
+- [x] Process execution uses `ArgumentList` (no shell string), isolated temp config/scripts/data dirs, `--background --factory-startup --disable-autoexec`, bounded stdout/stderr, timeout, and cancellation that kills the process tree; tests cover missing/unsupported versions, path/argument safety, timeout/cancel, and output caps.
 
-**Verification:** Read installed Pipeline script documentation, run `unity command script run --file ../TestResults/ProbeMaterialBinding.cs --entry ProbeMaterialBinding.Run --format json`, inspect Renderer/material/texture references and the rendered basic surface, then inspect `unity command console status --format json`. Do not replace existing tests or claim a successful check merely because file import returned.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filter `BlenderToolchainTests` (run with the documented `unity command --project-path NexusWorkbench test run --mode editor --filter ... --async-tests true` sequence and poll status).
+- [x] Build succeeds: Unity `script recompile` clean for `NexusWorkbench`; base package compiles without `com.unity.pipeline`.
+- [x] Manual check: settings persistence/detected-version/block status verified in a disposable Editor session via script eval (`TestResults/b01-manual-blender-settings.json`; literal GUI field click not performed); settings restored.
 
-**Dependencies:** None.
+**Dependencies:** None
 
-**Files likely touched:** `TestResults/ProbeMaterialBinding.cs`; `TestResults/fixtures/basic-textured.fbx`; `TestResults/fixtures/README.md` (OBJ/MTL/PNG generated into disposable storage by the helper).
+**Files likely touched:**
+- `Package/Editor/Import/BlenderToolchain.cs` (new)
+- `Package/Editor/Core/ExplorerSettings.cs`
+- `Package/Editor/UI/AssetExplorerWindow.cs`
+- `Package/Tests/Editor/BlenderToolchainTests.cs` (new)
 
-**Estimated scope:** Medium, 3 authored files.
+**Estimated scope:** Medium (4 files)
 
-## Task T02: Define explicit plans and file-path policy
+---
 
-- [ ] Complete T02.
+### Task B02: Accept `.blend` in Unity catalog/planning and block unprepared/raw `.blend` imports
 
-Partial evidence (2026-11-15): Added additive file metadata and an unexposed immutable plan/path-policy foundation. The initial test-first compile failed on the missing contract types; after implementation `unity command script recompile` / `recompile_status` reported completed with no errors (the status also retained `compilationFailed: true` from the earlier failure). `unity command test run --mode editor --filter ImportPlanTests --async-tests true --format json`, followed by `unity command test status --format json`, completed 11 passed, 0 failed, 0 skipped, 0 inconclusive. This is partial coverage only: serialization, exhaustive path aliases, source/type policy and exact limits still require tests and review before T02 can be marked complete. Existing user-facing dependency rejection remains in place.
-
-Follow-up: an identical primary/companion collision test failed (1/1 as expected), then passed after the collision fix. Fresh compile completed without errors and `compilationFailed: false`. Focused `ImportPlanTests`: 12 passed; `SelectedAssetImportTests`: 14 passed; both had 0 failed/skipped/inconclusive, using the async test command and status polling above. The plan remains unexposed and T02 remains incomplete.
-
-Further T02 work: tests first exposed the incorrect standalone aggregate cap and acceptance of image primaries with companions (19 passed, 2 failed); both were corrected. Additional reserved-device aliases initially failed 3 of 10 path cases and were corrected. Final `script recompile` / `recompile_status` completed with no errors; `test run --mode editor --filter ImportPlanTests --async-tests true` plus `test status` reported 24 passed, 0 failed/skipped/inconclusive. Before the last reserved-name fix, `SelectedAssetImportTests` reported 14 passed, 0 failed/skipped/inconclusive. T02 remains open pending full contract review and remaining coverage, including metadata round trips and source/path consistency.
-
-**Description:** Add compatible normalized file/dependency metadata and a frozen import plan. Centralize path, type, collision, count and declared-size validation; keep user-facing bundle imports blocked until the full journey is connected.
-
-**Acceptance criteria:**
-- [ ] Primary/dependency paths, source kind, optional size/checksum and unresolved reason survive normalization without changing existing identifiers/fields; duplicate identical files deduplicate and conflicting/case/file-directory paths fail.
-- [ ] Reject traversal, rooted/UNC/drive/ADS/reserved-name aliases and unsupported companion types; `.mtl` is permitted only as an OBJ sidecar. Assert 64 files/150 MiB bundle defaults and unchanged standalone policy.
-- [ ] The frozen plan cannot be enlarged by later DTO mutation; exactly one source location is required per member and an unresolved dependency flag still blocks import.
-
-**Verification:** Run C, then `unity command test run --mode editor --filter ImportPlanTests --async-tests true --format json`; include serialization-compatibility and malicious-path cases.
-
-**Dependencies:** None; T01 is executed first to expose feasibility risk.
-
-**Files likely touched:** `Package/Editor/Core/Models.cs`; `Package/Editor/Import/ImportPlan.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Editor/Core/AssemblyInfo.cs` (only if internal test access is needed); `Package/Tests/Editor/ImportPlanTests.cs`.
-
-**Estimated scope:** Medium, at most 5 files.
-
-## Task T03: Resolve local OBJ references
-
-- [ ] Complete T03.
-
-**Description:** Follow explicit OBJ material libraries and their MTL texture directives with bounded, cancelable parsing, producing the shared plan without scanning neighboring folders.
+**Description:** Surface local `.blend` models through `LocalFolderProvider` and allow `.blend` primaries plus image companions in `ImportPlan`, while keeping existing OBJ/FBX declaration rules. Ensure prepared `.blend` imports report the Blender toolchain prerequisite before downloads/staging and ensure the legacy unprepared path cannot copy raw `.blend` bytes into `Assets/`.
 
 **Acceptance criteria:**
-- [ ] Resolve two MTLs, shared textures, quoted filenames, comments, slash styles and every specified directive/option arity; preserve relative layout and deduplicate repeated references.
-- [ ] Permit normalized MTL-relative `..` only inside the selected model directory; reject missing/escaping/absolute/URL/reparse references and unsupported or ambiguous syntax with the offending relative reference.
-- [ ] Enforce the 64 KiB line and 2 MiB MTL limits, honor cancellation while reading, and leave geometry-only OBJ eligible without inferring dependency completeness for other formats.
+- [x] `LocalFolderProvider` indexes `.blend` as a model with an `original` variant; hosted manifests declaring `.blend` downloads parse with structured image companions; existing provider metadata/IDs remain unchanged.
+- [x] `ImportPlan.Create` accepts `.blend` primary with zero or image companions (`png/jpg/jpeg/tga`), rejects `.mtl` companions for `.blend`, and preserves 64-file/150 MiB/safe-path/duplicate/MD5 rules and existing OBJ/FBX behavior.
+- [x] `AssetImportService.GetPreparedImportBlockReason` reports missing/unsupported Blender for `.blend` before staging/download; remote import gating still blocks remote `.blend` until enabled; legacy `StageAsync`/`GetImportBlockReason` rejects `.blend` so raw `.blend` bytes can never be published into `Assets/`.
 
-**Verification:** Run C, then `unity command test run --mode editor --filter ObjDependencyResolverTests --async-tests true --format json`; test source-containment and cancellation with disposable files, including a capable Windows reparse-point run.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filters `BlendImportPlanTests`, `ImportPlanTests`, `HostedDependencyTests`, and `SelectedAssetImportTests`.
+- [x] Build succeeds: Unity batch/filtered EditMode compile clean.
+- [x] Manual check: source review confirms no path allows raw `.blend` publication through legacy `StageAsync`/`CompleteImport` (documented in evidence).
 
-**Dependencies:** T02.
+**Dependencies:** B01
 
-**Files likely touched:** `Package/Editor/Import/ObjDependencyResolver.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Tests/Editor/ObjDependencyResolverTests.cs`.
+**Files likely touched:**
+- `Package/Editor/Providers/LocalFolderProvider.cs`
+- `Package/Editor/Import/ImportPlan.cs`
+- `Package/Editor/Import/AssetImportService.cs`
+- `Package/Tests/Editor/BlendImportPlanTests.cs` (new)
 
-**Estimated scope:** Medium, 3 files.
+**Estimated scope:** Medium (4 files)
 
-## Checkpoint A: Native feasibility and resolution contracts
+---
 
-- [ ] T01–T03 acceptance/evidence is recorded; the native material route is viable or a narrow spec change has been agreed.
-- [ ] Production still compiles, existing standalone checks remain green, and unresolved bundles remain blocked.
-- [ ] Reviewed paths, parser subset, budgets and unresolved semantics match the spec; no incidental format or source-root expansion.
+### Checkpoint C01: Toolchain & `.blend` Planning
+- [x] `BlenderToolchainTests`, `BlendImportPlanTests`, `ImportPlanTests`, `HostedDependencyTests`, and `SelectedAssetImportTests` pass with zero failures/skips.
+- [x] Base package compiles without `com.unity.pipeline`; `BlenderToolchain` resolves the configured installed Blender and records exact executable path/version.
+- [x] No `.blend` path can publish raw bytes to `Assets/`; record evidence paths and test counts.
 
-## Task T04: Stage a bounded immutable bundle
+---
 
-- [ ] Complete T04.
+## Phase 2: Local `.blend` Discovery, Conversion & Unity Import
 
-**Description:** Snapshot local and remote plan members into a private owned staging directory, counting actual bytes and verifying integrity before any Assets mutation.
+### Task B03: Local `.blend` explicit reference discovery
 
-**Acceptance criteria:**
-- [ ] Local sources are copied before hashing; every staged file records actual size/SHA-256 and supplied MD5 is verified. Read and HTTP cancellation remove owned staging while preserving originals.
-- [ ] Enforce both per-remote-file and aggregate budgets during actual transfers, including absent/lying lengths and partial writes; retain existing URL/no-redirect protections.
-- [ ] Reparse staged OBJ/MTL references against the frozen set; changed source references or undeclared remote companions fail without fetching or adding files. Staging does not call AssetDatabase or Unity settings off-thread.
-
-**Verification:** Run C, then `unity command test run --mode editor --filter BundleStagingTests --async-tests true --format json`; use a controlled loopback server and actual counted streams for checksum, limit and cancellation cases.
-
-**Dependencies:** T02, T03.
-
-**Files likely touched:** `Package/Editor/Import/BundleStager.cs`; `Package/Editor/Core/CatalogClient.cs`; `Package/Tests/Editor/BundleStagingTests.cs`; `Package/Tests/Editor/LoopbackCatalogFixture.cs`; `Package/Tests/Editor/ImportFixtureFactory.cs`.
-
-**Estimated scope:** Medium, 5 files.
-
-## Task T05: Publish compatible provenance atomically
-
-- [ ] Complete T05.
-
-**Description:** Introduce the narrow provenance-store seam needed to preflight old data and append one bundle record without damaging earlier records.
+**Description:** Add a read-only Blender inspect helper and C# resolver so local `.blend` files with no declared dependencies resolve only their explicit external image references beneath the `.blend` directory. Packed/self-contained files produce a single-file plan; external linked libraries, missing/escaping/symlink references, unsupported references, and bound violations fail with actionable errors.
 
 **Acceptance criteria:**
-- [ ] Preserve the existing array and primary record fields; add job/file details with source, imported/relative path, actual bytes and hashes while reading older records unchanged.
-- [ ] Corrupt existing data fails before any publication; temporary-write/replacement failures preserve prior bytes, and unsupported atomic replacement fails explicitly.
-- [ ] Tests use disposable store paths and narrow injected I/O failures; no failure test targets the workbench's real imports or annotations.
+- [x] Inspect helper runs read-only through `BlenderToolchain` security flags, reports packed images, external image references, and linked libraries as JSON, and never modifies `.blend` or executes embedded scripts.
+- [x] Local `.blend` `PrepareAsync` discovers only explicit external images under the `.blend` directory (canonical root-contained, non-reparse, allowed image extensions, 64-file/150 MiB bounds); packed/self-contained `.blend` yields a single-file plan; missing/escaping/symlink/external-library/unsupported references fail with clear messages.
+- [x] Hosted/declared `.blend` preparation never scans local directories and uses declared dependencies only; local discovery preserves relative layout for staging.
 
-**Verification:** Run C, then `unity command test run --mode editor --filter ImportRecordStoreTests --async-tests true --format json`; verify byte-preserving failure behavior on the actual filesystem.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filter `BlendDependencyResolverTests` (fake-runner/path-policy cases).
+- [x] Build succeeds: Unity EditMode compile clean.
+- [x] Manual check: real-Blender fixture inspection executed with configured Blender version recorded for packed and external-image fixtures; evidence paths and outputs recorded (no silent skip).
 
-**Dependencies:** T02.
+**Dependencies:** B02
 
-**Files likely touched:** `Package/Editor/Import/ImportRecordStore.cs`; `Package/Editor/Import/AssetImportService.cs` (additive record fields/store seam); `Package/Tests/Editor/ImportRecordStoreTests.cs`.
+**Files likely touched:**
+- `Package/Editor/Import/BlendDependencyResolver.cs` (new)
+- `Package/Editor/Import/Blender/blend_inspect.py` (new)
+- `Package/Editor/Import/AssetImportService.cs`
+- `Package/Tests/Editor/BlendDependencyResolverTests.cs` (new)
+- `Package/Tests/Editor/Fixtures/blender/` fixtures + README
 
-**Estimated scope:** Medium, 3 files.
+**Estimated scope:** Medium (4 source files + fixtures)
 
-## Task T06: Commit owned bundles with rollback
+---
 
-- [ ] Complete T06.
+### Task B04: Versioned `.blend` → Unity FBX export script and fixture
 
-**Description:** Publish a fully staged set to a unique owned folder and coordinate import/provenance failure cleanup. Keep this helper internal to the tested path until review/binding/UI are connected.
-
-**Acceptance criteria:**
-- [ ] Preflight provenance and containment, reserve a unique destination and publish all relative files before importing the primary; repeat jobs cannot overwrite earlier outputs.
-- [ ] Injected copy/import/record-publication failures roll back unchanged job-owned outputs and generated metadata while retaining earlier records/assets.
-- [ ] Link swaps, unrelated file edits or cleanup I/O failures refuse unsafe deletion and report both the original failure and residual owned paths; receipts cover generated as well as copied outputs.
-
-**Verification:** Run C, then `unity command test run --mode editor --filter BundleCommitTests --async-tests true --format json`; verify real filesystem/AssetDatabase outcomes and disposable provenance, not only mock call counts.
-
-**Dependencies:** T04, T05.
-
-**Files likely touched:** `Package/Editor/Import/BundleCommitter.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Editor/Import/ImportRecordStore.cs`; `Package/Tests/Editor/BundleCommitTests.cs`.
-
-**Estimated scope:** Medium, 4 files.
-
-## Checkpoint B: Staging and handled-failure recovery
-
-- [ ] T04–T06 tests prove snapshot integrity, counted-byte limits, prior-record preservation and job-owned rollback.
-- [ ] No bundle route is exposed before complete-set review and material verification; standalone behavior still compiles and passes relevant regression tests.
-- [ ] Unavailable filesystem/link tests and residual-cleanup limitations are recorded as gaps, not successes.
-
-## Task T07: Bind native materials within each bundle
-
-- [ ] Complete T07.
-
-**Description:** Implement the native importer configuration established by T01, apply it within bundle completion, and validate actual basic material/texture references before reporting success.
+**Description:** Add the pinned Blender export helper and Unity-oriented FBX export profile. It converts staged `.blend` geometry/materials to a controlled FBX layout, extracts packed or declared external images to safe output names, rewrites texture references, and writes a conversion manifest for deterministic Unity binding.
 
 **Acceptance criteria:**
-- [ ] OBJ and explicit FBX fixtures bind the correct imported diffuse texture; same-basename files in another bundle or project folder cannot be selected accidentally.
-- [ ] Companions import before the model; native settings/remaps/material operations stay on the main thread and generated assets enter the ownership receipt.
-- [ ] Ambiguous/unresolved binding fails through T06 rollback. The URP basic fixture renders without silently adding a PBR conversion package or accepting unsupported shaders.
+- [x] `blend_export.py` opens staged `.blend` read-only (security flags/isolated dirs), exports model meshes/armatures/empties without cameras/lights using a versioned Unity FBX profile (axes/units/scale, applied modifiers, UVs/normals, materials), and writes a controlled `conversion.json` manifest with Blender/profile/script version hashes, material role mapping, and output inventory.
+- [x] Packed images are extracted and declared external images matched by safe normalized relative path/basename in the staged layout; missing/ambiguous/escaping references, external linked libraries, and unsupported data fail cleanly; outputs use deterministic unique safe basenames and bounded sizes/counts.
+- [x] Committed `.blend` fixtures (packed-textured and external-image cases) validate expected manifest/output inventory with real Blender; raw `.blend` is never emitted as an import output; fixture generation steps and hashes are documented.
 
-**Verification:** Run C, then `unity command test run --mode editor --filter BundleMaterialBindingTests --async-tests true --format json`; inspect actual texture object paths and the basic rendered surface in the host.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filter `BlenderExportFixtureTests`; unit-level profile/output checks pass.
+- [x] Build succeeds: Unity EditMode compile clean.
+- [x] Manual check: real-Blender fixture export executed with Blender version/executable/script SHA-256 recorded; inspect manifest, output files, and absence of extra/symlink files (evidence recorded, no silent skip).
 
-**Dependencies:** T01, T06.
+**Dependencies:** B01
 
-**Files likely touched:** `Package/Editor/Import/BundleMaterialBinder.cs`; `Package/Editor/Import/BundleCommitter.cs`; `Package/Tests/Editor/BundleMaterialBindingTests.cs`; `Package/Tests/Editor/ImportFixtureFactory.cs`; `Package/Tests/Editor/Fixtures/basic-textured.fbx` (reuse the self-authored fixture).
+**Files likely touched:**
+- `Package/Editor/Import/Blender/blend_export.py` (new)
+- `Package/Editor/Import/BlenderToolchain.cs`
+- `Package/Tests/Editor/BlenderExportFixtureTests.cs` (new)
+- `Package/Tests/Editor/Fixtures/blender/` `.blend` fixtures + README
 
-**Estimated scope:** Medium, 5 files.
+**Estimated scope:** Medium (3 source files + fixtures)
 
-## Task T08: Deliver the local selected-asset journey
+---
 
-- [ ] Complete T08.
+### Task B05: Conversion orchestration and staged output validation
 
-**Description:** Connect prepare/review/stage/complete through the shared service and existing window so a selected local OBJ can be deliberately imported with its complete companion set.
-
-**Acceptance criteria:**
-- [ ] Selection asynchronously displays the resolved paths/count/known-or-unknown sizes before enabling import; one click authorizes the frozen set and reports staging progress, primary output and imported count.
-- [ ] Successful local import includes the expected material binding and one compatible per-file provenance record; repeat import uses another folder and keeps standalone path/signature behavior.
-- [ ] Selection/window cancellation prevents late completion; legacy/unprepared calls cannot silently expand a batch. Unresolved flags stay blocked and the existing rejection/lifetime tests retain their protection.
-
-**Verification:** Run C, then `unity command test run --mode editor --filter LocalBundleWorkflowTests --async-tests true --format json` and `unity command test run --mode editor --filter SelectedAssetImportTests --async-tests true --format json` (poll each before starting the next). Manually search/select/import the local fixture twice and inspect the imported model and records.
-
-**Dependencies:** T03, T04, T05, T06, T07.
-
-**Files likely touched:** `Package/Editor/Import/AssetImportService.cs`; `Package/Editor/UI/AssetExplorerWindow.cs`; `Package/Tests/Editor/SelectedAssetImportTests.cs`; `Package/Tests/Editor/LocalBundleWorkflowTests.cs`.
-
-**Estimated scope:** Medium, 4 files.
-
-## Task T09: Normalize Poly Haven companion declarations
-
-- [ ] Complete T09.
-
-**Description:** Retain primary and include-file paths/URLs/sizes/MD5 values using the documented object contract, feeding the already tested shared plan.
+**Description:** Implement `BlenderModelConverter` to run the export script against a staged `.blend` bundle in an owned temporary job outside `Assets/`, validate the manifest/output inventory, and return a derived model bundle description containing generated FBX/textures plus conversion metadata. Failures/cancellation/timeout clean the job without touching `Assets/`.
 
 **Acceptance criteria:**
-- [ ] A controlled include fixture preserves all members and primary checksum/size without changing provider/asset/variant identity or doing Unity work in the adapter.
-- [ ] Malformed/unrecognized include shapes or entries preserve an unresolved reason for that variant; valid sibling variants remain inspectable.
-- [ ] Unsupported primary or companion formats remain blocked; omitted checksum/size stays unknown. No dependency metadata is inferred from live uptime.
+- [x] `ConvertAsync` creates an owned temp job under `Library/AssetExplorer/Blender/`, passes the staged `.blend` and declared companion layout to the export script through `BlenderToolchain`, validates manifest/version fields, canonical output paths, at least one model, allowed file types (`.fbx` + image companions), no symlinks/extra files, 64-file/150 MiB actual bounds, and source `.blend` SHA-256 match.
+- [x] Result contains generated FBX as derived primary, extracted textures as derived companions, and conversion metadata (source relative path/SHA-256, Blender version, exporter profile/script SHA-256, output mapping); original `.blend` is excluded from derived import outputs.
+- [x] Fake process-runner tests cover success synthesis, malformed manifest, extra/escaping/symlink outputs, oversized output, nonzero exit, timeout, cancellation, staging immutability, and temp cleanup; real Blender path is exercised by fixture/checkpoint.
 
-**Verification:** Run C, then `unity command test run --mode editor --filter PolyHavenDependencyTests --async-tests true --format json`; use a small pure parse seam/controlled fixture so deterministic tests never require the public endpoint.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filter `BlenderModelConverterTests`.
+- [x] Build succeeds: Unity EditMode compile clean.
+- [x] Manual check: inspect conversion job cleanup/temp directory and confirm no `Assets/` mutation on failure paths.
 
-**Dependencies:** T02; T08 precedes it in the default delivery order.
+**Dependencies:** B03, B04
 
-**Files likely touched:** `Package/Editor/Providers/PolyHavenProvider.cs`; `Package/Tests/Editor/PolyHavenDependencyTests.cs`; `Package/Tests/Editor/Fixtures/polyhaven-includes.json`.
+**Files likely touched:**
+- `Package/Editor/Import/BlenderModelConverter.cs` (new)
+- `Package/Editor/Import/BlenderToolchain.cs`
+- `Package/Tests/Editor/BlenderModelConverterTests.cs` (new)
 
-**Estimated scope:** Medium, 3 files.
+**Estimated scope:** Medium (3 files)
 
-## Checkpoint C: First full user journey
+---
 
-- [ ] T07–T09 evidence includes local search → review → import → material binding → provenance, plus deterministic Poly Haven normalization.
-- [ ] Two local imports have distinct owned folders and correct texture references; no private fixture paths or user curation are published.
-- [ ] Native material and standalone compatibility issues are resolved before extending the hosted journey.
+### Task B06: Integrate conversion into prepared import, commit, provenance, and rollback
 
-## Task T10: Consume structured hosted dependencies
-
-- [ ] Complete T10.
-
-**Description:** Parse the additive primary `path` and structured `dependencies` contract, resolve URLs against the manifest, and reuse the shared import plan/staging/completion route.
-
-**Acceptance criteria:**
-- [ ] Hosted OBJ/MTL/texture data normalizes correct URLs/layout and optional checksums; old dependency-free catalog entries remain compatible.
-- [ ] Legacy strings, null/malformed declarations, duplicate collisions and partially valid dependency sets stay unresolved and blocked rather than becoming standalone.
-- [ ] A loopback-hosted fixture imports with verified binding and provenance; remote-disabled, redirect and missing-member cases fail without partial assets.
-
-**Verification:** Run C, then `unity command test run --mode editor --filter HostedDependencyTests --async-tests true --format json`; exercise the real adapter through the controlled HTTP fixture and shared import service.
-
-**Dependencies:** T02, T04, T08.
-
-**Files likely touched:** `Package/Editor/Providers/HostedJsonProvider.cs`; `Package/Tests/Editor/HostedDependencyTests.cs`; `Package/Tests/Editor/LoopbackCatalogFixture.cs`; `Package/Tests/Editor/Fixtures/hosted-dependencies.json`.
-
-**Estimated scope:** Medium, 4 files.
-
-## Task T11: Verify feedback and remote lifetimes
-
-- [ ] Complete T11.
-
-**Description:** Complete the window behavior for both provider routes and stress operation lifetimes using delayed deterministic responses.
+**Description:** Connect `AssetImportService.StagePreparedAsync` to the converter for `.blend` plans so staging returns a validated derived bundle (FBX + textures) that `BundleCommitter` publishes through the existing unique-folder, binding, provenance, and rollback path. Add the additive conversion provenance record and ensure window/CLI share the flow and raw `.blend` never enters `Assets/`.
 
 **Acceptance criteria:**
-- [ ] Selection/variant refresh shows the exact frozen file set, unknown sizes and progress; remote model/material downloads begin only after the explicit import action.
-- [ ] Delayed lookup/download/local parsing followed by rapid reselection, close, refresh or cancellation cannot update stale controls, enlarge a job or complete an unauthorized import.
-- [ ] Keyboard activation/focus, blocked reasons, final primary selection and residual-cleanup errors remain usable in normal/narrow layouts and both themes.
+- [x] `StagePreparedAsync` for `.blend` stages reviewed sources, enforces the remote gate and Blender block reason, runs conversion after staging, reports conversion progress/cancellation, and returns the derived bundle; conversion operates only on staged copies and never modifies/deletes the original source `.blend`; `CompleteImport` publishes only converted outputs with unique output folders, existing budget/path checks, and rollback/cleanup diagnostics preserving original failures.
+- [x] Provenance stays backward compatible and adds an optional conversion record (source format/relative path/SHA-256, Blender version, exporter profile/script SHA-256, output mapping); existing OBJ/FBX record shapes/tests remain unchanged; per-output relative path/asset path/size/SHA-256/MD5 are recorded.
+- [x] Window and optional CLI prepared imports consume the same conversion path without new Pipeline dependency; repeated imports create unique folders; failure/cancellation leaves no owned `Assets/` outputs or raw `.blend`; converted FBX/textures import into the project with base-color material validation passing.
 
-**Verification:** Run C, then `unity command test run --mode editor --filter BundleWindowLifecycleTests --async-tests true --format json`; perform both theme/keyboard/selection journeys with the real window and record each outcome.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filters `BlendImportWorkflowTests`, `BundleCommitTests`, `HostedFbxBundleTests`, `ImportRecordStoreTests`, and `SelectedAssetImportTests`.
+- [x] Build succeeds: Unity EditMode compile clean; optional CLI sample compiles in Pipeline workbench; base package compiles without Pipeline.
+- [x] Manual check: imported a `.blend` fixture twice through the shared prepared API, inspected unique folders/output files/provenance JSON, and confirmed no `.blend` exists under `Assets/` (`TestResults/blender-b06-packed-workflow-evidence.json`; literal window click not performed).
 
-**Dependencies:** T08, T09, T10.
+**Dependencies:** B02, B03, B05
 
-**Files likely touched:** `Package/Editor/UI/AssetExplorerWindow.cs`; `Package/Editor/Import/AssetImportService.cs`; `Package/Tests/Editor/BundleWindowLifecycleTests.cs`; `Package/Tests/Editor/LoopbackCatalogFixture.cs`.
+**Files likely touched:**
+- `Package/Editor/Import/AssetImportService.cs`
+- `Package/Editor/Import/BundleStager.cs`
+- `Package/Editor/Import/BundleCommitter.cs`
+- `Package/Tests/Editor/BlendImportWorkflowTests.cs` (new)
 
-**Estimated scope:** Medium, 4 files.
+**Estimated scope:** Medium/Large (4 files)
 
-## Task T12: Close cross-source security and recovery cases
+---
 
-- [ ] Complete T12.
+### Task B07: Material/texture map binding and URP render/orientation verification
 
-**Description:** Exercise combinations of the already implemented contracts across local and hosted inputs. This supplements the failure tests written with each earlier slice; it does not defer their first coverage until the end.
-
-**Acceptance criteria:**
-- [ ] Boundary cases cover exact count/aggregate/per-file/MTL/line limits, false/absent lengths, supplied checksum mismatch and path/link/case aliases with the same policy for both sources.
-- [ ] Corrupt prior records, late source mutation, copy/import/store failures and cleanup failures preserve unrelated files/records and never report a successful partial job.
-- [ ] A temporary review mutation of an import safety condition is caught by a focused test, then fully restored; standalone and base-assembly isolation checks remain green.
-
-**Verification:** Run C, then `unity command test run --mode editor --filter DependencyImportSafetyTests --async-tests true --format json`; use real boundaries where possible. Rerun affected tests after any fix/restoration and record environment gaps explicitly.
-
-**Dependencies:** T06, T11.
-
-**Files likely touched:** `Package/Tests/Editor/DependencyImportSafetyTests.cs`; `Package/Editor/Import/ImportPathPolicy.cs`; `Package/Editor/Import/BundleStager.cs`; `Package/Editor/Import/BundleCommitter.cs`; `Package/Editor/Import/ImportRecordStore.cs` (only minimal fixes demonstrated by failures).
-
-**Estimated scope:** Medium, at most 5 files.
-
-## Checkpoint D: Both sources and failure behavior
-
-- [ ] T10–T12 prove hosted/provider normalization and the local/hosted user journeys with material and provenance evidence.
-- [ ] Aggregate limits, ownership-aware rollback, authorization and stale-callback cases pass; no new scripts/formats/services/whole-project texture searches were enabled.
-- [ ] All unresolved failures and missing platform/theme checks are identified before documentation can describe the feature as implemented.
-
-## Task T13: Add a hosted dependency example
-
-- [ ] Complete T13.
-
-**Description:** Supply a self-contained, self-authored example catalog with an OBJ material and texture, leaving the original standalone sample intact.
+**Description:** Extend post-import binding for converted `.blend` bundles so manifest-declared base-color, normal, and metallic/smoothness (and supported occlusion) maps bind to the imported model's URP/Lit or built-in Standard material using only reviewed bundle textures and appropriate texture importer settings. Verify geometry orientation/scale and rendered surface.
 
 **Acceptance criteria:**
-- [ ] Relative catalog URLs and bundle paths match the structured contract; the model references its MTL and that MTL references its texture.
-- [ ] Sample documentation explains serving/configuring the example, remote opt-in, unique output folders, supported material scope and per-file provenance without exposing private paths.
-- [ ] The sample imports twice through the actual hosted route with correct texture binding and no overwrite; fixture rights/authorship are documented.
+- [x] `BundleMaterialBinder` validates/assigns conversion-manifest maps onto imported materials from only bundle textures, configures needed exact-path texture importer settings (normal-map type/color space) through the existing scope mechanism, verifies actual `Texture2D` asset paths and supported shaders, and fails closed/rolls back on missing/ambiguous/unsupported maps.
+- [x] Existing OBJ/FBX behavior including the FBX unique-diffuse fallback remains unchanged; no whole-project texture search or global material-conversion package is added.
+- [x] URP fixture test proves converted `.blend` geometry has expected Unity orientation/scale (known fixture dimensions/units) and the rendered surface uses the bound texture; evidence recorded.
 
-**Verification:** Validate JSON/paths, serve the directory through the controlled loopback fixture and run `unity command test run --mode editor --filter HostedDependencyTests --async-tests true --format json` if the sample changes its tested inputs; perform the sample window journey once on its final content.
+**Verification:**
+- [x] Tests pass: focused Unity EditMode filters `BlendMaterialBindingTests` and `BundleMaterialBindingTests`.
+- [x] Build succeeds: Unity EditMode compile clean.
+- [x] Manual check: inspect the imported model/material/texture assets and rendered verification image; confirm no external material/texture path is referenced.
 
-**Dependencies:** T10.
+**Dependencies:** B06
 
-**Files likely touched:** `Package/Samples~/HostedCatalog/Dependencies/catalog.json`; `Package/Samples~/HostedCatalog/Dependencies/README.md`; `Package/Samples~/HostedCatalog/Dependencies/crate.obj`; `Package/Samples~/HostedCatalog/Dependencies/materials/crate.mtl`; `Package/Samples~/HostedCatalog/Dependencies/textures/base_color.png`.
+**Files likely touched:**
+- `Package/Editor/Import/BundleMaterialBinder.cs`
+- `Package/Editor/Import/BundleModelImportScope.cs`
+- `Package/Editor/Import/BlenderModelConverter.cs`
+- `Package/Tests/Editor/BlendMaterialBindingTests.cs` (new)
 
-**Estimated scope:** Medium, 5 files.
+**Estimated scope:** Medium (4 files)
 
-## Task T14: Align current safety and usage documents
+---
 
-- [ ] Complete T14.
+### Checkpoint C02: Local `.blend` End-to-End Import
+- [x] Real-Blender fixture (`Package/Tests/Editor/Fixtures/blender/basic-textured.blend`) converted and imported through the prepared API into URP workbench with correct orientation/scale, base/normal/metallic-smoothness binding, unique folders, provenance, and no raw `.blend` under `Assets/`.
+- [x] Cancellation/timeout/failure/rollback/repeat tests pass; full `Example.AssetExplorer.Editor.Tests` assembly passes with zero failures/skips and nonzero test count (record counts/evidence).
+- [x] Base package compiles without Pipeline; verification record includes Blender executable/version, exporter script SHA-256, fixture hashes, and cleanup/residual notes.
 
-**Description:** Describe verified behavior and the intentional boundary change from blanket dependency rejection to supported resolved bundles.
+---
 
-**Acceptance criteria:**
-- [ ] AGENTS, requirements and architecture agree on the new supported cases while preserving unresolved rejection, budgets, local-root limits, explicit authorization and curation separation.
-- [ ] Package instructions cover both sources, cancellation, materials, provenance and handled-failure limits; tests/documentation distinguish implemented outcomes from deferred PBR/crash/FBX inference work.
-- [ ] Existing optional CLI limitations remain honest; do not claim sample discovery/compilation or live provider compatibility without corresponding execution.
+## Phase 3: Rust Server & Admin Support
 
-**Verification:** Check relative links, identifiers, policy numbers and claims against final source/test evidence. Markdown-only edits do not trigger an extra Unity run.
+### Task B08: Rust server `.blend` scan, upload, companion storage, and catalog policy
 
-**Dependencies:** T12, T13.
-
-**Files likely touched:** `AGENTS.md`; `Docs/requirements.md`; `Docs/TechnicalArchitecture.md`; `Docs/Testing.md`; `Package/README.md`.
-
-**Estimated scope:** Medium, 5 files.
-
-## Task T15: Record evidence and mirrored plan notes
-
-- [ ] Complete T15.
-
-**Description:** Preserve the historical plans while adding aligned implementation-status notes and updating the current-state/delivery/session handoff with evidence actually obtained.
+**Description:** Recognize `.blend` as a model in the Rust library, accept `.blend` primary uploads with image-only companions, preserve the original uploaded `.blend` as the canonical editable file at `uploads/{id}.blend` (downloadable via `/files/{id}.blend`; scanned originals stay untouched at their library path; no server operation converts/deletes/replaces the `.blend`), preserve idempotency/recovery/size/path protections, and project `/catalog.json` dependencies consistently: structured for uploaded `.blend` bundles with stored companions; omitted for `.blend` without companions because Unity conversion validates self-containment; unchanged `unverified-companions` for unresolved scanned FBX/ambiguous OBJ.
 
 **Acceptance criteria:**
-- [ ] Both historical implementation-plan copies stay identical; new status text links current behavior and does not turn old estimates into commitments.
-- [ ] Current state and delivery progress distinguish completed DI gates from remaining D2/D3/D4/D6/release work, with exact test/runtime counts and artifact locations.
-- [ ] The session record separates intentional edits, Editor/bootstrap side effects, fixture cleanup, unresolved limits and checks not run.
+- [x] `library::asset_type` recognizes `.blend` as `model`; scan/rescan indexes it and `/files/{id}.blend` serves exact original bytes; original `.blend` bytes/path remain unchanged across scans/uploads/imports (no server conversion or deletion); upload accepts `.blend` primary with image companions (`png/jpg/jpeg/tga`), rejects `.mtl`/other companions for `.blend`, and preserves 64-file/150 MiB/relative-path/idempotency/recovery behavior.
+- [x] `/catalog.json` emits structured dependency URLs/sizes for uploaded `.blend` bundles with companions and omits dependencies for scanned/uploaded `.blend` without companions; scanned FBX stays `["unverified-companions"]` and scanned OBJ resolution is unchanged; companion manifest/byte GET/HEAD routes serve uploaded `.blend` companions safely with traversal/unlisted rejection.
+- [x] Tests cover scan/type, upload accept/reject, catalog projection, companion exact-byte GET/HEAD, traversal rejection, and unchanged OBJ/FBX policies; Rust gates pass.
 
-**Verification:** Check Markdown links and claims; compare the two historical files' SHA-256 after any mirrored edit. Record missing runtime evidence explicitly rather than filling it with the old 14-test result.
+**Verification:**
+- [x] Tests pass: `cargo test --manifest-path Server/Cargo.toml --locked` (new/updated `.blend` cases in `upload_bundles.rs`/`provider_dependencies.rs`).
+- [x] Build succeeds: `cargo fmt --manifest-path Server/Cargo.toml -- --check`, `cargo clippy --manifest-path Server/Cargo.toml --locked --all-targets -- -D warnings`, `cargo build --manifest-path Server/Cargo.toml --locked`.
+- [x] Manual check: loopback live server check that scanned `.blend` appears in `/catalog.json` and uploaded `.blend` bundle companions serve exact bytes (record evidence, clean disposable root/state).
 
-**Dependencies:** T14.
+**Dependencies:** None
 
-**Files likely touched:** `Docs/AssetExplorerImplementationPlan.md`; `Package/Documentation~/ImplementationPlan.md`; `Docs/CurrentState.md`; `Docs/DeliveryPlan.md`; `Docs/log-2026-11-15-dependency-aware-imports.md`.
+**Files likely touched:**
+- `Server/src/library.rs`
+- `Server/src/dependencies.rs`
+- `Server/src/uploads.rs`
+- `Server/tests/upload_bundles.rs`
+- `Server/tests/provider_dependencies.rs`
 
-**Estimated scope:** Medium, 5 files.
+**Estimated scope:** Medium (5 files)
 
-## Checkpoint E: Documentation matches implementation
+---
 
-- [ ] T13–T15 samples and usage instructions match the tested contract; mirrored historical notes match and links resolve.
-- [ ] Current policy, acceptance results, limits and optional CLI status are consistent; no release-readiness claim exceeds evidence.
-- [ ] Remaining feature acceptance work is listed for T16; no implementation task is checked complete on the basis of documentation alone.
+### Task B09: OpenAPI contract sync and Admin Add asset `.blend` upload UI/e2e
 
-## Task T16: Run final feature acceptance
-
-- [ ] Complete T16.
-
-**Description:** Run final compilation, the complete authored assembly and the actual local/hosted window journeys on the final source, then publish a concise evidence-backed handoff.
+**Description:** Update the upload API contract for `.blend` primaries/image-only companions, regenerate Admin types, and extend the Add asset dialog to accept `.blend` with aligned companion validation (images for OBJ/FBX/BLEND; MTL only for OBJ) while preserving existing intent/clear/retry/idempotency behavior.
 
 **Acceptance criteria:**
-- [ ] DI-01–DI-08 are mapped to passing evidence; the final authored suite has a nonzero count, zero failures and no unexplained skips, and current Console/compiler state is checked without clearing unrelated logs.
-- [ ] Local OBJ and hosted/Poly-style declared fixtures each demonstrate reviewed-set import, real material binding, distinct repeat folders, provenance and failure/cancellation cleanup. Record both themes, keyboard and narrow-layout/lifetime checks actually executed.
-- [ ] User settings/curation/unrelated assets are preserved, owned fixtures/windows are cleaned, auto-tick/Editor state is reported, and the spec is marked implemented only if its required work is satisfied.
+- [x] `Server/openapi.json` upload description/schema documents `.blend` support and image-only companions; regenerated `Admin/src/api/generated.ts` stays in sync (`test:agent-contract` passes).
+- [x] Add asset dialog primary input accepts `.blend`; companion picker allows `png/jpg/jpeg/tga` for OBJ/FBX/BLEND and `.mtl` only for OBJ, with aligned extension/count/aggregate-size errors and updated explanatory copy; existing behavior retained.
+- [x] Playwright e2e uploads a `.blend` + image companion bundle, sees it listed/catalog structured dependencies, can retrieve the original `.blend` bytes (Admin original-file/download affordance using `/files/{id}.blend`), rejects invalid `.blend` companion selection, and existing single-file/OBJ/FBX tests still pass.
 
-**Verification:** Run C, then `unity command test run --mode editor --filter-type Assembly --filter Example.AssetExplorer.Editor.Tests --async-tests true --format json`, poll status and inspect `unity command console status --format json`. Execute a reviewable smoke helper, inspect binding objects/screenshots/records, validate changed Markdown links and record exact versions/results. Live Poly Haven is optional additional evidence; minimum-version and optional CLI discovery remain separate gates.
+**Verification:**
+- [x] Tests pass: `npm --prefix Admin run test -- --run`, `npm --prefix Admin run test:agent-contract`, `npm --prefix Admin run test:e2e`.
+- [x] Build succeeds: `npm --prefix Admin run typecheck`, `npm --prefix Admin run lint`, `npm --prefix Admin run build`; Rust contract tests remain passing.
+- [x] Manual check: upload a `.blend` bundle through the served dashboard and inspect the library item/catalog output in a disposable service.
 
-**Dependencies:** T01–T15.
+**Dependencies:** B08
 
-**Files likely touched:** `TestResults/DependencyImportSmoke.cs`; `TestResults/dependency-import-results.json`; `Docs/log-2026-11-15-dependency-aware-imports.md`; `SPEC-dependency-aware-imports.md`; this task list (status/evidence links only). Other screenshots/logs are generated verification artifacts, not source fixes.
+**Files likely touched:**
+- `Server/openapi.json`
+- `Admin/src/api/generated.ts`
+- `Admin/src/features/library/AddAssetDialog.tsx`
+- `Admin/e2e/add-asset.spec.ts`
 
-**Estimated scope:** Medium, at most 5 intentionally edited files.
+**Estimated scope:** Medium (4 files)
 
-## Final checkpoint
+---
 
-- [ ] Every task is complete with evidence, or an explicitly reviewed scope change accounts for it; no unmet safety/material requirement is silently dropped.
-- [ ] Final integration, compatibility, docs, owned rollback and runtime verification satisfy the feature's completion standard.
-- [ ] Present changes, actual counts/results, limits and artifact links for user review. No merge/deployment or unrelated work is included.
+### Task B10: Admin viewer `.blend` placeholder and capture safety
+
+**Description:** Show an explicit non-3D placeholder for `.blend` assets in the browser viewer and ensure capture/viewer paths reject or disable `.blend` safely without client-side `.blend` parsing, external requests, crashes, or stale state.
+
+**Acceptance criteria:**
+- [x] Selecting a `.blend` asset shows a clear neutral placeholder explaining browser preview is unavailable and Unity import converts it; no `.blend` parser execution and no arbitrary/external requests; existing OBJ/FBX viewer/companion behavior remains unchanged.
+- [x] Capture/viewer handling for `.blend` fails or disables cleanly with a deterministic message/outcome (no hang/crash/leak); safety tests assert only job-asset URLs are requested for model jobs.
+- [x] E2E covers `.blend` selection/placeholder and existing viewer/safety tests remain passing.
+
+**Verification:**
+- [x] Tests pass: `npm --prefix Admin run test -- --run`, `npm --prefix Admin run test:capture`, `npm --prefix Admin run test:e2e`.
+- [x] Build succeeds: `npm --prefix Admin run typecheck`, `npm --prefix Admin run lint`, `npm --prefix Admin run build`.
+- [x] Manual check: select the uploaded `.blend` bundle in the demo dashboard and verify placeholder plus clean capture outcome (record evidence).
+
+**Dependencies:** B09
+
+**Files likely touched:**
+- `Admin/src/viewer/loaders.ts`
+- `Admin/src/viewer/AssetViewer.tsx`
+- `Admin/tests/viewer-safety.test.ts`
+- `Admin/e2e/viewer.spec.ts`
+
+**Estimated scope:** Small/Medium (4 files)
+
+---
+
+### Checkpoint C03: Server/Admin `.blend` Support
+- [x] Rust gates (`fmt`, `clippy`, `build`, `test`) pass with `.blend` tests and recorded counts.
+- [x] Admin gates (`typecheck`, `lint`, `build`, `test -- --run`, `test:agent-contract`, `test:capture`, `test:e2e`) pass with recorded counts.
+- [x] Disposable live server/dashboard check uploads a `.blend` bundle, shows placeholder, and verifies `/catalog.json` structured companions; cleanup recorded.
+
+---
+
+## Phase 4: Verification & Documentation Closure
+
+### Task B11: Live `.blend` verification, documentation, and evidence closure
+
+**Description:** Execute end-to-end verification of local and hosted/Rust-served `.blend` imports through Asset Explorer with real Blender, clean disposable artifacts, and update project documentation with exact capability, limits, and executed evidence.
+
+**Acceptance criteria:**
+- [x] Live verification: local packed-textured `.blend` and hosted/Rust-served `.blend` bundle import through the prepared Asset Explorer path with recorded Blender executable/version, exporter script SHA-256, fixture hashes, orientation/scale, URP material/texture binding, unique folders, provenance, and no raw `.blend` in `Assets/`; disposable settings/assets/server state cleaned or residuals noted.
+- [x] Documentation accurately records `.blend` support, Blender requirement/supported versions, export profile/texture policy, provenance, security/native-process limits, browser/capture limitation, and explicit unverified scope (rig/animation parity, other OS/Blender versions, Unity `6000.0` matrix); no private paths/credentials or unverified success claims.
+- [x] Links, required artifacts, names, and claims checked; existing open gates remain explicitly open.
+
+**Verification:**
+- [x] Tests pass: full `Example.AssetExplorer.Editor.Tests` **282/282** (`TestResults/c02-full-editmode-clean2.json`; pipeline-free **282/282** `TestResults/c02-pipeline-free.xml`); Rust/Admin gates cited from `TestResults/c03-server-admin-blend/report.md` (Rust 102 passed; Admin 15 unit, 1 contract, 8 capture, 46 e2e).
+- [x] Build succeeds: Unity workbench compile clean; base package compiles without Pipeline; docs links/claims check recorded.
+- [x] Manual check: live local + hosted `.blend` imports verified in `NexusWorkbench` with geometry/bounds, material/texture, provenance, source-retention and cleanup evidence (`TestResults/b11-live-blend/report.md`, `TestResults/blend-verified.png`; literal UI-window click not performed).
+
+**Dependencies:** B01–B10 (C02, C03)
+
+**Files likely touched:**
+- `Package/Documentation~/DependencyImports.md`
+- `Docs/CurrentState.md`
+- `Docs/Testing.md`
+- `Package/README.md`
+- `Docs/DeliveryPlan.md`
+
+**Estimated scope:** Medium (5 documentation files)
+
+---
+
+### Checkpoint C04: Final Acceptance & Handoff
+- [x] All acceptance criteria above checked with executed evidence; no skipped/zero-test claims.
+- [x] Full Unity EditMode assembly, Rust gates, and Admin gates pass with recorded counts/results; live local/hosted `.blend` import verified and cleaned.
+- [x] Remaining limitations/open questions and handoff state recorded; ready for user review.
+
+---
+
+## Completion Evidence (2026-12-18)
+
+- Unity/Blender lane B01–B07: `TestResults/worker-a-blender-report.md`; real Blender 5.2.3 LTS (primary) and 5.0.0 (secondary); `blend_export.py` SHA-256 `4dfee4402f02e7e63c0a78f4c727f0fd4ab3f863eeeb40fb216a72dba401af3c`.
+- Server/Admin lane B08–B10/C03: `TestResults/c03-server-admin-blend/report.md`; Rust gates pass (102 tests), Admin gates pass (15 unit, 1 contract, 8 capture, 46 e2e), disposable live dashboard/server check recorded.
+- Live verification B11/C04: `TestResults/b11-live-blend/report.md`; **42/42 checks passed** using disposable loopback Rust server + live `NexusWorkbench` prepared imports; local and hosted `.blend` imports verified with original source `.blend` bytes unchanged/retained server-side, no raw `.blend` in `Assets/`, URP material/texture bindings, provenance conversion records, clean stop/removal/settings restoration. Documentation links/evidence check `TestResults/doc-check-b11.json` passed (63 links, 21 evidence paths).
+- Remaining open gates (not claimed): Windows-only real-Blender evidence (Blender 4.2–4.x, other OS, Blender 6.x, Unity `6000.0` matrix unverified); rig/skinned-mesh/animation parity and optional occlusion-map fixture unverified; literal UI-window/Provider-settings-click checks not performed (shared prepared API used); pre-existing manual Explorer theme/keyboard/view-mode checks, live Poly Haven compatibility, CLI rejection-path toggles, naming/licensing decisions, and transient `.meta` race remain open.
+

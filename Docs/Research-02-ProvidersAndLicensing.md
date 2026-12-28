@@ -13,7 +13,7 @@ These are dated readings of published provider statements, not clearance for oth
 ## Local evidence
 
 - [PolyHavenProvider](../Package/Editor/Providers/PolyHavenProvider.cs) loads `/assets`, caches per instance for 20 minutes, and uses `/info/{id}` plus `/files/{id}` for inspection. It labels its normalized assets `CC0-1.0` and flags declared companion files.
-- [CatalogClient](../Package/Editor/Core/CatalogClient.cs) sends `ExampleUnityAssetExplorer/0.1 (+asset catalog browser)`. Rename its identity deliberately with a future product-name migration, not silently in these docs.
+- [CatalogClient](../Package/Editor/Core/CatalogClient.cs) sends `AssetNexus/0.1` since the 2026-12-23 rename.
 - The [window](../Package/Editor/UI/AssetExplorerWindow.cs) names Poly Haven in provider choices and displays credit after search. Validate credit visibility across loading/error states and any future UI.
 - Local assets default to `unknown` license. Hosted licenses are plain provider-supplied strings. The source sample's CC0 statement is in its README; it is not a license decision for this package's C# code.
 

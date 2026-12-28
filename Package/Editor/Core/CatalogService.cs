@@ -4,13 +4,19 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // Reuse exactly the same service from UI Toolkit and Unity CLI.
     public sealed class CatalogSearchResult
     {
         public List<CatalogAsset> Assets = new List<CatalogAsset>();
         public Dictionary<string, string> ProviderErrors = new Dictionary<string, string>();
+    }
+
+    // Providers with in-memory catalogs opt in so explicit refreshes can bypass cached data.
+    internal interface ICacheInvalidatingProvider
+    {
+        void InvalidateCache();
     }
 
     public sealed class CatalogService
@@ -34,14 +40,22 @@ namespace Example.AssetExplorer
         }
 
         public async Task<IReadOnlyList<CatalogAsset>> SearchAsync(
-            string search, string providerId, int limit, CancellationToken ct)
-            => (await SearchWithDiagnosticsAsync(search, providerId, limit, ct).ConfigureAwait(false)).Assets;
+            string search, string providerId, int limit, CancellationToken ct, bool forceRefresh = false)
+            => (await SearchWithDiagnosticsAsync(search, providerId, limit, ct, forceRefresh).ConfigureAwait(false)).Assets;
 
         public async Task<CatalogSearchResult> SearchWithDiagnosticsAsync(
-            string search, string providerId, int limit, CancellationToken ct)
+            string search, string providerId, int limit, CancellationToken ct, bool forceRefresh = false)
         {
             var output = new CatalogSearchResult();
             var enabled = Providers.Where(p => string.IsNullOrEmpty(providerId) || p.Id == providerId).ToList();
+            if (forceRefresh)
+            {
+                foreach (var provider in Providers)
+                {
+                    if (provider is ICacheInvalidatingProvider cacheInvalidating)
+                        cacheInvalidating.InvalidateCache();
+                }
+            }
             int perProvider = Math.Max(1, (int)Math.Ceiling((double)Math.Max(1, limit) / Math.Max(1, enabled.Count)));
             foreach (var provider in enabled)
             {

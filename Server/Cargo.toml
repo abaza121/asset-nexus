@@ -1,0 +1,30 @@
+[package]
+name = "asset-nexus-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+axum = { version = "=0.8.9", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+clap = { version = "4", features = ["derive"] }
+fs2 = "0.4"
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+futures-util = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+rand = "0.9"
+unicode-normalization = "0.1"
+png = "0.18.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream"] }

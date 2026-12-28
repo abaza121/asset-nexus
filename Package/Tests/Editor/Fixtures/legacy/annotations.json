@@ -1,0 +1,38 @@
+{
+  "SchemaVersion": 1,
+  "Annotations": [
+    {
+      "GlobalId": "hosted-123456789abc:legacy-1",
+      "Favorite": true,
+      "Status": "approved",
+      "Tags": [
+        "legacy",
+        "crate"
+      ],
+      "Comments": [
+        {
+          "Text": "old comment",
+          "CreatedUtc": "2026-12-01T10:00:00Z"
+        }
+      ],
+      "CustomMetadata": {
+        "source": "legacy",
+        "note": "keep"
+      }
+    }
+  ],
+  "Collections": [
+    {
+      "Name": "Legacy Collection",
+      "AssetIds": [
+        "hosted-123456789abc:legacy-1"
+      ]
+    },
+    {
+      "Name": "Second Collection",
+      "AssetIds": [
+        "hosted-123456789abc:legacy-1"
+      ]
+    }
+  ]
+}

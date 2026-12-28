@@ -1,76 +1,65 @@
-# Unity Asset Explorer MVP (0.1.0)
+# Asset Nexus (0.1.0)
 
-**Starter source package for Unity 6+**. Editor-only UPM package with a searchable catalog browser, local files, Poly Haven (CC0), multiple hosted JSON manifests, asset annotations, collections, thumbnails, variant discovery, safe single-file import and opt-in Unity CLI commands.
+Editor-only UPM package for browsing, curating and importing assets in Unity. It supports local folders, Poly Haven, hosted JSON catalogs, project-local annotations, reviewed single and batch imports, `.blend` conversion through Blender, and an optional Unity CLI sample. Licensed under the MIT License ([LICENSE.md](LICENSE.md)); bundled sample/test asset origins are in [Third Party Notices.md](Third%20Party%20Notices.md).
 
-> Development scaffold, not a production-certified release. Selected-asset import was compiled and exercised in the Unity 6000.6.0f1 workbench: 14 EditMode tests passed, and a local window smoke check verified two imports and provenance. Live remote-provider compatibility, clean-project setup and the declared minimum Unity version remain unverified.
+**Requirements:** Windows 11 for the first release (Windows only; other operating systems are unverified). Unity **6000.6** or newer (tested on 6000.6.0f1; older versions are unsupported and were not tested). The host also resolves `com.unity.nuget.newtonsoft-json`. Blender 4.2–5.x is required only for `.blend` conversion.
 
 ## Installation
 
-1. Extract `UnityAssetExplorerMVP.zip` anywhere outside the Unity project. The extracted directory should contain `package.json`.
-2. Create/open a **Unity 6** project. In **Window > Package Manager > + > Add package from disk**, select the extracted `package.json`.
-3. Let Unity resolve `com.unity.nuget.newtonsoft-json`.
-4. Open **Window > Asset Explorer**.
-5. The local provider defaults to the project's `Assets/` directory; use the Provider settings foldout to change it.
-6. Add an HTTPS hosted catalog manifest URL (one per line); click **Apply provider settings**.
-7. Search and select an asset to preview, add comments/tags/custom metadata, favorite it or add it to a collection.
-8. In the selected asset's details, choose a **Variant** and click **Import into project**. Missing variants load automatically on selection; **Refresh variants** retries discovery. The imported file appears under `Assets/ImportedCatalog/` and is selected in the Project window.
-9. For remote files, enable **Enable remote file imports** in Provider settings and click **Apply provider settings**, then select the asset again. Blocked variants explain why they cannot be imported. **Cancel import**, changing selection, searching again, or closing the window cancels staging before the final copy.
+1. In **Window > Package Manager**, choose **+ > Add package from disk** and select this package's `package.json`. Alternatively add it to `Packages/manifest.json` with a relative `file:` path.
+2. Let Unity resolve `com.unity.nuget.newtonsoft-json`.
+3. Open **Window > Asset Nexus**.
 
-## Hosted provider quickstart
+For the development host, open `NexusWorkbench/`; the root [README](../README.md) covers the full workspace and optional Server/Admin setup.
 
-`Samples~/HostedCatalog/` contains a fully self-contained manifest, `.obj` model and `.png` thumbnail. Publish that directory to an HTTPS static host such as GitHub Pages or Cloudflare Pages, **preserving the relative folder paths**. Set its manifest URL in Provider settings, e.g. `https://mydomain.example/catalog.json`.
+## Moving from `com.example.asset-explorer`
 
-The hosted manifest schema is documented in `Documentation~/ImplementationPlan.md`. For localhost development, `http://localhost/...` is permitted, but ordinary HTTP hosts are rejected.
+Existing projects used the old package ID `com.example.asset-explorer` and namespace `Example.AssetExplorer`. Change the dependency key and `testables` entry in `Packages/manifest.json` to `com.sahara.asset-nexus` with the same local `file:` path, then let Unity resolve and recompile. Data paths and formats stay unchanged: `ProjectSettings/AssetExplorerSettings.asset`, `ProjectSettings/AssetExplorer/` and `Library/AssetExplorer/` keep their names, and existing settings, annotations, collections and provenance load as-is. Provider IDs stay the same; the optional CLI group is now `asset_nexus`.
 
-You can configure multiple hosted providers by placing one manifest URL per line. Providers get stable IDs derived from their URLs.
+## Using the window
 
-## Optional Unity CLI adapter
+- **Search and browse.** Choose all providers or one provider, search, then sort or filter fetched results. Switch between the list and compact cards. Hosted catalogs can span multiple pages through a `next` link.
+- **Inspect and curate.** Select an asset to see identity, metadata, license state, variants and a preview. Save favorite, tags, review status, custom metadata and comments; add collections. Curation is stored project-locally, not in provider metadata.
+- **Import.** Choose a variant, review its file list and destination, then click **Import into project**. Remote files require **Enable remote file imports** in Provider settings. Output goes to a unique folder under `Assets/ImportedCatalog/`, with provenance in `ProjectSettings/AssetExplorer/imports.json`.
+- **Batch import.** Select several assets with Ctrl/Shift or keyboard, review variants and block reasons, then import up to 50 assets one at a time. Cancel works between assets and during staging; finished imports remain.
+- **`.blend` models.** Install Blender 4.2–5.x or set **Blender executable** in Provider settings (blank auto-detects). A staged copy is converted to FBX plus textures and bound to URP/Lit or Standard; the original `.blend` is never modified or copied into `Assets/`.
+- **Optional CLI.** Install Unity Pipeline, import the **Unity CLI Commands (Optional)** sample from Package Manager, then use `unity command asset_nexus search|inspect|import_asset`. Base code does not require Pipeline. Do not let an automated agent import without user approval.
 
-1. Install the standalone official Unity CLI and authenticate:
+## Safety limits and known limits
 
-   ```bash
-   unity auth login
-   unity pipeline install
-   unity pipeline editors
-   ```
-
-2. Use a Unity Pipeline version with grouped `[CliCommand]` support (0.9.0-exp.1 or later).
-3. In Package Manager, select Asset Explorer > Samples and import **Unity CLI Commands (Optional)**. This brings `Samples~/UnityCLI/Editor/AssetExplorerCliCommands.cs` into your project. Only import this sample after `com.unity.pipeline` is installed.
-4. With the Editor running, discover the generated commands:
-
-   ```bash
-   unity command
-   unity command asset_explorer search --query "crate"
-   unity command asset_explorer inspect --id "polyhaven:dirty_football"
-   # Import requires a real variant ID from inspect, remote-import permission enabled,
-   # and a dependency-free supported file type.
-   unity command asset_explorer import_asset --id "<provider-id>:demo-crate-01" --variant obj-original
-   ```
-
-5. CLI results are JSON strings containing identifiers, metadata, annotations or imported paths. Search also includes provider errors. **Do not let AI agents call import without user approval**.
-
-## Current behavior / limitations
-
-- Catalog UI is a performant **ListView**, not yet a thumbnail-card grid. The selected asset has a preview panel.
-- Poly Haven is discoverable and inspectable, with variants from `/files/{id}`. Import only dependency-free, allowlisted single files; bundled model/material dependencies are **not yet imported**.
-- No ZIP extraction, `.unitypackage` import, code execution, automatic material creation, remote auth, global/team sync or semantic embeddings.
-- Local folder indexing is a simple bounded recursive scan; very large catalogs need a persistent background index and better cancellation.
-- Imported assets are copied into `Assets/ImportedCatalog/` with a unique path. `ProjectSettings/AssetExplorer/imports.json` records provenance. **No overwrite**.
-- The final copy, AssetDatabase import and provenance write run on the Editor main thread and cannot be canceled once started. Large files can pause the Editor during this step. Copy/provenance failures are not transactional.
-- Annotations and collections are stored at `ProjectSettings/AssetExplorer/annotations.json`. Configure your VCS policy for ProjectSettings as appropriate.
-- Remote imports are disabled by default, downloads are size-limited to 150 MiB and only selected extensions are allowed.
-- HTTPS URLs cannot redirect in this starter implementation. Some otherwise valid providers may need a redirect-aware, validated downloader.
+- Remote imports are off by default. Redirects, URL credentials, archives, scripts, executables, unresolved dependencies, unsafe paths and overwrites are rejected.
+- Limits: catalog JSON `5 MiB`, thumbnail `2 MiB`, remote asset `150 MiB`; prepared bundles at most `64` files and `150 MiB` aggregate; MTL `2 MiB`; OBJ/MTL lines `64 KiB` UTF-8; `.blend` outputs at most `64` files and `150 MiB`.
+- Supported import extensions include `.fbx`, `.obj`, `.png`, `.jpg`, `.jpeg`, `.tga`, `.wav`, `.mp3` and `.ogg`. `.blend` adds conversion to FBX/textures; it does not add general PBR conversion or rig/animation parity.
+- Hosted manifests are cached per provider URL (5 minutes); remote redirects are not followed. Unknown license remains `unknown`; `approved` is only a user review state.
+- Local folder scanning has no persistent index. Final copy/import steps run on the Editor main thread and cannot be cancelled.
+- Browser OBJ/MTL rendering is a neutral fallback. `.blend` has a neutral placeholder in the browser viewer.
+- UI theme, keyboard and layout behavior are covered by [Testing](../Docs/Testing.md); exact file, path and material rules are in the [dependency import contract](Documentation~/DependencyImports.md).
 
 ## Files
 
-- `Editor/Core/`: normalized models, provider registry, HTTP client, settings, JSON annotations.
-- `Editor/Providers/`: local, Poly Haven, hosted JSON.
-- `Editor/UI/`: UI Toolkit window.
-- `Editor/Import/`: safe staging and main-thread import.
-- `Samples~/UnityCLI/Editor/`: opt-in CLI adapter.
-- `Samples~/HostedCatalog/`: deployable sample static provider.
-- `Documentation~/ImplementationPlan.md`: detailed architecture, milestones, acceptance tests and hardening backlog.
+- `Editor/Core/`: models, provider registry, HTTP client, settings and annotations.
+- `Editor/Providers/`: local, Poly Haven and hosted JSON providers.
+- `Editor/UI/`: UI Toolkit explorer window.
+- `Editor/Import/`: staging, prepared imports, Blender conversion, material binding and provenance.
+- `Editor/Import/Blender/`: read-only inspect and versioned export scripts.
+- `Samples~/UnityCLI/Editor/`: optional CLI adapter.
+- `Samples~/HostedCatalog/`: deployable static sample provider.
+- `Tests/Editor/`: Editor-only regression fixtures and tests.
+- `Documentation~/DependencyImports.md`: import contract and limits.
+- `Documentation~/ImplementationPlan.md`: historical starter plan.
 
-## Important provider credit
+## Links
 
-This package uses the Poly Haven API. Show "Powered by Poly Haven" clearly wherever Poly Haven assets are used. Its assets are CC0; its API additionally requires provider credit and a distinctive User-Agent. See https://polyhaven.com/our-api .
+- [Current state](../Docs/CurrentState.md)
+- [Testing](../Docs/Testing.md)
+- [Requirements](../Docs/requirements.md)
+- [Technical architecture](../Docs/TechnicalArchitecture.md)
+- [Delivery plan](../Docs/DeliveryPlan.md)
+- [Root README](../README.md)
+- [Release decisions and migration record](../Docs/log-2026-12-23-f2-release-decisions-and-migration.md)
+- [MIT license](LICENSE.md)
+- [Third Party Notices](Third%20Party%20Notices.md)
+
+## Provider credit
+
+This package uses the Poly Haven API. Show **Powered by Poly Haven** where Poly Haven assets are used. Its assets are CC0; the API requires provider credit and a distinctive User-Agent. See https://polyhaven.com/our-api .

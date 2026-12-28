@@ -5,7 +5,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Example.AssetExplorer
+namespace Sahara.AssetNexus
 {
     // HTTP I/O only. Does not call Unity APIs and is safe to await off the Editor thread.
     internal static class CatalogClient
@@ -18,7 +18,7 @@ namespace Example.AssetExplorer
         {
             var handler = new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate };
             var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(50) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("ExampleUnityAssetExplorer/0.1 (+asset catalog browser)");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("AssetNexus/0.1");
             return client;
         }
 
@@ -35,18 +35,23 @@ namespace Example.AssetExplorer
         public static async Task<string> GetJsonAsync(string url, CancellationToken ct)
         {
             ValidateUrl(url);
-            using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            try
             {
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength > ManifestLimit)
-                    throw new InvalidOperationException("Catalog response too large.");
-                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new MemoryStream())
+                using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
                 {
-                    await CopyLimited(input, output, ManifestLimit, ct).ConfigureAwait(false);
-                    return System.Text.Encoding.UTF8.GetString(output.ToArray());
+                    response.EnsureSuccessStatusCode();
+                    if (response.Content.Headers.ContentLength > ManifestLimit)
+                        throw new InvalidOperationException("Catalog response too large.");
+                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var output = new MemoryStream())
+                    {
+                        await CopyLimited(input, output, ManifestLimit, ct).ConfigureAwait(false);
+                        return System.Text.Encoding.UTF8.GetString(output.ToArray());
+                    }
                 }
             }
+            catch (Exception error) when (ct.IsCancellationRequested && !(error is OperationCanceledException))
+            { throw new OperationCanceledException("Catalog request canceled.", error, ct); }
         }
 
         public static async Task<byte[]> GetThumbnailAsync(string url, CancellationToken ct)
@@ -66,19 +71,39 @@ namespace Example.AssetExplorer
 
         public static async Task DownloadAsync(string url, string file, CancellationToken ct)
         {
-            ValidateUrl(url);
-            using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength > MaxDownloadBytes)
-                    throw new InvalidOperationException("Download exceeds the 150 MiB MVP limit.");
-                using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    await CopyLimited(input, output, MaxDownloadBytes, ct).ConfigureAwait(false);
-            }
+            await DownloadAsync(url, file, MaxDownloadBytes, ct).ConfigureAwait(false);
         }
 
-        private static async Task CopyLimited(Stream input, Stream output, long limit, CancellationToken ct)
+        internal static async Task DownloadAsync(string url, string file, long remainingBytes, CancellationToken ct, Action<FileStream> snapshotReceipt = null, Action<long> transferred = null)
+        {
+            ValidateUrl(url);
+            long limit = Math.Min(MaxDownloadBytes, remainingBytes);
+            if (limit < 0) throw new InvalidOperationException("Bundle byte limit exceeded.");
+            try
+            {
+                using (var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+                {
+                    response.EnsureSuccessStatusCode();
+                    if (response.Content.Headers.ContentLength > limit)
+                        throw new InvalidOperationException("Download exceeds the remaining transfer byte limit.");
+                    using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                    {
+                        try
+                        {
+                            await CopyLimited(input, output, limit, ct, transferred).ConfigureAwait(false);
+                            if (response.Content.Headers.ContentLength.HasValue && output.Length != response.Content.Headers.ContentLength.Value)
+                                throw new InvalidDataException("Download ended before the declared Content-Length.");
+                        }
+                        finally { snapshotReceipt?.Invoke(output); }
+                    }
+                }
+            }
+            catch (Exception error) when (ct.IsCancellationRequested)
+            { throw new OperationCanceledException("Download canceled.", error, ct); }
+        }
+
+        private static async Task CopyLimited(Stream input, Stream output, long limit, CancellationToken ct, Action<long> transferred = null)
         {
             var buf = new byte[64 * 1024];
             long total = 0;
@@ -89,6 +114,7 @@ namespace Example.AssetExplorer
                 total += count;
                 if (total > limit) throw new InvalidOperationException("Transfer exceeded configured size limit.");
                 await output.WriteAsync(buf, 0, count, ct).ConfigureAwait(false);
+                transferred?.Invoke(total);
             }
         }
     }
